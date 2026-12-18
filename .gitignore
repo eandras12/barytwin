@@ -1,0 +1,61 @@
+# Secrets & Environment (STRICT RED LINE - NEVER UNIGNORE)
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+*.p12
+*.crt
+*.secret
+credentials.json
+*service-account*.json
+.npmrc
+.pypirc
+
+# Private & Raw Data (PII / NDA protection)
+private/
+data/raw/
+**/data/raw/
+
+# Obsidian local UI state (matches nested vaults like docs/vault/.obsidian/)
+**/.obsidian/workspace.json
+**/.obsidian/workspace-mobile.json
+**/.obsidian/workspace*.json
+**/.obsidian/cache
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+coverage/
+.coverage
+htmlcov/
+*.sqlite*
+dist/
+build/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# Firmware / PlatformIO
+firmware/.pio/
+firmware/.vscode/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+*.log
