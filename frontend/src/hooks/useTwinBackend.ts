@@ -1,0 +1,280 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  DigitalTwinResult,
+  HealthResponse,
+  ProfileInfo,
+  SurfaceType,
+  TelemetryFrame,
+  WsServerMessage,
+} from '../types/twin';
+
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
+).replace(/\/+$/, '');
+
+const WS_URL =
+  import.meta.env.VITE_WS_URL || 'ws://127.0.0.1:8000/ws/telemetry';
+
+export type WsStatus = 'connecting' | 'connected' | 'disconnected';
+
+export interface UseTwinBackendReturn {
+  health: HealthResponse | null;
+  profiles: ProfileInfo[];
+  twin: DigitalTwinResult | null;
+  telemetry: TelemetryFrame | null;
+  wsStatus: WsStatus;
+  isLoading: boolean;
+  isScanning: boolean;
+  error: string | null;
+  startScan: (profileId: string, surface: SurfaceType, seed?: number) => Promise<void>;
+  refreshLatest: () => Promise<void>;
+}
+
+const DEFAULT_PROFILES: ProfileInfo[] = [
+  { id: 'trick_cube', name: 'Trick Cube (Hidden Steel Bolt)' },
+  { id: 'gaming_mouse', name: 'Gaming Mouse (Asymmetric CoM + Magnet)' },
+];
+
+export function useTwinBackend(): UseTwinBackendReturn {
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [profiles, setProfiles] = useState<ProfileInfo[]>(DEFAULT_PROFILES);
+  const [twin, setTwin] = useState<DigitalTwinResult | null>(null);
+  const [telemetry, setTelemetry] = useState<TelemetryFrame | null>(null);
+  const [wsStatus, setWsStatus] = useState<WsStatus>('connecting');
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isScanning, setIsScanning] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef<boolean>(true);
+
+  const refreshLatest = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/twin/latest`);
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} fetching latest twin`);
+      }
+      const data = (await res.json()) as DigitalTwinResult;
+      if (mountedRef.current) {
+        setTwin(data);
+        setError(null);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to load latest twin';
+        setError(msg);
+      }
+    }
+  }, []);
+
+  // Initial REST bootstrap: health, profiles, latest twin
+  useEffect(() => {
+    mountedRef.current = true;
+    const controller = new AbortController();
+
+    async function bootstrap() {
+      setIsLoading(true);
+      try {
+        const [healthRes, profilesRes, latestRes] = await Promise.allSettled([
+          fetch(`${API_BASE_URL}/api/health`, { signal: controller.signal }),
+          fetch(`${API_BASE_URL}/api/profiles`, { signal: controller.signal }),
+          fetch(`${API_BASE_URL}/api/twin/latest`, { signal: controller.signal }),
+        ]);
+
+        if (!mountedRef.current) return;
+
+        if (healthRes.status === 'fulfilled' && healthRes.value.ok) {
+          setHealth((await healthRes.value.json()) as HealthResponse);
+        }
+
+        if (profilesRes.status === 'fulfilled' && profilesRes.value.ok) {
+          const parsedProfiles = (await profilesRes.value.json()) as ProfileInfo[];
+          if (Array.isArray(parsedProfiles) && parsedProfiles.length > 0) {
+            setProfiles(parsedProfiles);
+          }
+        }
+
+        if (latestRes.status === 'fulfilled' && latestRes.value.ok) {
+          const latestTwin = (await latestRes.value.json()) as DigitalTwinResult;
+          setTwin(latestTwin);
+          setError(null);
+        } else {
+          setError(`Backend unavailable at ${API_BASE_URL}. Start FastAPI server to run live scans.`);
+        }
+      } catch (err) {
+        if (!controller.signal.aborted && mountedRef.current) {
+          setError(err instanceof Error ? err.message : 'Backend connection error');
+        }
+      } finally {
+        if (mountedRef.current) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    void bootstrap();
+
+    return () => {
+      mountedRef.current = false;
+      controller.abort();
+    };
+  }, []);
+
+  // WebSocket live telemetry connection with clean reconnect
+  useEffect(() => {
+    let active = true;
+    let retryDelayMs = 1500;
+
+    function connect() {
+      if (!active) return;
+      setWsStatus('connecting');
+
+      let socket: WebSocket;
+      try {
+        socket = new WebSocket(WS_URL);
+      } catch {
+        setWsStatus('disconnected');
+        return;
+      }
+
+      wsRef.current = socket;
+
+      socket.onopen = () => {
+        if (!active) return;
+        retryDelayMs = 1500;
+        setWsStatus('connected');
+      };
+
+      socket.onmessage = (event: MessageEvent<string>) => {
+        if (!active) return;
+        try {
+          const msg = JSON.parse(event.data) as WsServerMessage;
+          if (msg.type === 'telemetry') {
+            setTelemetry(msg);
+          } else if (msg.type === 'scan_complete') {
+            setTwin(msg.result);
+            setTelemetry((prev) =>
+              prev
+                ? { ...prev, phase: 'complete', progress: 1.0 }
+                : prev
+            );
+            setIsScanning(false);
+            setError(null);
+          } else if (msg.type === 'error') {
+            setError(msg.message);
+            setIsScanning(false);
+          }
+        } catch {
+          // Ignore malformed non-JSON frames
+        }
+      };
+
+      socket.onerror = () => {
+        // Handled cleanly in onclose
+      };
+
+      socket.onclose = () => {
+        if (!active) return;
+        wsRef.current = null;
+        setWsStatus('disconnected');
+        setIsScanning(false);
+        reconnectTimerRef.current = window.setTimeout(() => {
+          retryDelayMs = Math.min(retryDelayMs * 1.5, 10000);
+          connect();
+        }, retryDelayMs);
+      };
+    }
+
+    connect();
+
+    return () => {
+      active = false;
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+    };
+  }, []);
+
+  const startScan = useCallback(
+    async (profileId: string, surface: SurfaceType, seed = 42) => {
+      setIsScanning(true);
+      setError(null);
+
+      const socket = wsRef.current;
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(
+          JSON.stringify({
+            action: 'start_scan',
+            profile_id: profileId,
+            surface,
+            seed,
+          })
+        );
+        return;
+      }
+
+      // Graceful REST fallback when WebSocket is disconnected
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/scan/run`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            profile_id: profileId,
+            surface,
+            seed,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status} running scan`);
+        }
+        const data = (await res.json()) as DigitalTwinResult;
+        if (mountedRef.current) {
+          setTwin(data);
+          setTelemetry({
+            type: 'telemetry',
+            phase: 'complete',
+            progress: 1.0,
+            tilt_deg: 0,
+            rotation_deg: 360,
+            z_mm: 0,
+            load_cells_g: [
+              (data.physics_com.mass_kg * 1000) / 3,
+              (data.physics_com.mass_kg * 1000) / 3,
+              (data.physics_com.mass_kg * 1000) / 3,
+            ],
+            mag_uT: [0, 0, 0],
+            timestamp: Date.now() / 1000,
+          });
+        }
+      } catch (err) {
+        if (mountedRef.current) {
+          setError(err instanceof Error ? err.message : 'Scan request failed');
+        }
+      } finally {
+        if (mountedRef.current) {
+          setIsScanning(false);
+        }
+      }
+    },
+    []
+  );
+
+  return {
+    health,
+    profiles,
+    twin,
+    telemetry,
+    wsStatus,
+    isLoading,
+    isScanning,
+    error,
+    startScan,
+    refreshLatest,
+  };
+}
