@@ -8,10 +8,10 @@ tags: [twinforge, moc, hub, status]
 # TwinForge 3D — Project Hub (MOC)
 
 ## Aktuális Státusz
-- **Aktív mérföldkő:** **TwinForge 3D V1.6.0 — Spiral 0..4 TELJESEN KÉSZ (PASS)** (Firmware C++20 driverek + 108 host teszt, Backend 38 pytest, Frontend 3 vitest + 5-rétegű 3D/Rapier UI, `README.md`, `scripts/dev.sh`).
+- **Aktív mérföldkő:** **TwinForge 3D V1.6.0 — Spiral 0..5 TELJESEN KÉSZ (PASS)** (Szoftver: 108 C++20 + 38 pytest + 3 vitest + élő QA; Hardver CAD: 8 paraméteres Build123d `.STEP`/`.STL`/`.3MF` + Rainbow RBL4060 lézer `.DXF`/`.SVG` + FabLab gyártási útmutató).
 - **Specifikáció verzió:** V1.6 Bulletproof (`SPEC.md` a repó gyökerében)
-- **Fejlesztési stratégia:** Mock-first Vertical Slice 1 → Spiral 2 (CoACD + MuJoCo + Export) → Spiral 3 (Serial + OpenCV + Gemini AI) → Spiral 4 (ESP32-S3 C++20 Firmware + Serial Orchestrator + Release Docs)
-- **Aktuális fókusz:** A teljes V1.6.0 monorepo kiadásra kész; következő lépés a fizikai ESP32-S3 + 3D-nyomtatott hardver összeépítése és éles bench tesztje.
+- **Fejlesztési stratégia:** Spiral 0–4 teljes szoftveres & firmware stack → Spiral 5 FabLab-optimalizált paraméteres 3D CAD & lézervágó csomag
+- **Aktuális fókusz:** A teljes digitális és nyomtatható gyártási csomag kész — következő lépés a FabLabban történő 3D nyomtatás (Craftbot FLOW IDEX / XL), lézervágás (Rainbow RBL4060) és az első fizikai összeszerelés.
 
 ## Vault Térkép
 
@@ -36,6 +36,7 @@ tags: [twinforge, moc, hub, status]
 
 ### 04 — Kutatás & Hardver Jegyzetek
 - [[hardware-and-sensor-notes]] — BOM, biztonságos ESP32-S3 GPIO kiosztás, 3× HX711 CoM és mágneses dipólus fizikai modell
+- [[fablab-equipment-inventory]] — FabLab géppark leltár (Craftbot FLOW IDEX/XL, Formlabs Form 3B+, Rainbow RBL4060, Makeblock Laserbox, Brother BQ25/M280D, kéziszerszámok)
 
 ### 05 — Prompt Library
 - [[prompt-looping-template]] — Szabványos Stage A Prompt Looping sablon
