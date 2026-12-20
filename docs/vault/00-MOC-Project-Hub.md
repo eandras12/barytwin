@@ -1,17 +1,20 @@
 ---
 title: "TwinForge 3D — Project Hub (MOC)"
 status: active
-last_updated: 2026-12-19
+last_updated: 2026-12-20
 tags: [twinforge, moc, hub, status]
 ---
 
 # TwinForge 3D — Project Hub (MOC)
 
 ## Aktuális Státusz
-- **Aktív mérföldkő:** **TwinForge 3D V1.6.0 — Spiral 0..5 TELJESEN KÉSZ (PASS)** (Szoftver: 108 C++20 + 38 pytest + 3 vitest + élő QA; Hardver CAD: 8 paraméteres Build123d `.STEP`/`.STL`/`.3MF` + Rainbow RBL4060 lézer `.DXF`/`.SVG` + FabLab gyártási útmutató).
+- **Aktív mérföldkő:** **TwinForge 3D V1.6.0 — Spiral 0..5 + Beszerzés + SZE Pitch & Outreach TELJESEN KÉSZ**
+  - **Szoftver & Firmware:** 108 C++20 firmware teszt + 38 pytest + 3 vitest + élő böngésző QA PASS (`scripts/dev.sh` → `http://127.0.0.1:5173`).
+  - **Hardver CAD (Mobilis 8 órás hibrid újratervezés):** 13 komponens (`cad/build_twinforge_cad.py` → 2 db Rainbow RBL4060 lézer `.DXF`/`.SVG` + 10 db egyenként 1.2–5.5 óra alatt nyomtatható `.3mf`/`.stl`/`.step` PETG alkatrész, összesen ~650 g; `gemcad_check_step`: 13/13 valid, 0 ütközés, 0 falvastagság-hiba).
+  - **Beszerzés & Összeszerelés:** 3-kosaras ~55 500 Ft BOM (`procurement-bom-guide`), laikusbarát nyomtatási/összeszerelési (`cad/PRINT_AND_ASSEMBLY_GUIDE.md`) és bekötési útmutató (`wiring-diagram`).
+  - **Finanszírozás & SZE Outreach:** SZE konzulens-shortlist, One-Pager, 2 e-mail sablon, 3 perces élő demó-forgatókönyv (`sze-pitch-onepager-and-outreach`), 10 perces műszaki gyorstalpaló (`crash-course-core-concepts`), valamint privát CRM/határidő-napló (`private/outreach-tracker.md`, Gitből kizárva).
 - **Specifikáció verzió:** V1.6 Bulletproof (`SPEC.md` a repó gyökerében)
-- **Fejlesztési stratégia:** Spiral 0–4 teljes szoftveres & firmware stack → Spiral 5 FabLab-optimalizált paraméteres 3D CAD & lézervágó csomag
-- **Aktuális fókusz:** A teljes digitális és nyomtatható gyártási csomag kész — következő lépés a FabLabban történő 3D nyomtatás (Craftbot FLOW IDEX / XL), lézervágás (Rainbow RBL4060) és az első fizikai összeszerelés.
+- **Aktuális fókusz:** SZE konzulens- és inkubátor-megkeresések elindítása (`private/outreach-tracker.md` követésével), Mobilis FabLab nyomtatás/lézervágás még a tavaszi félévben, majd az alkatrészek megrendelése és az első fizikai prototípus összeépítése.
 
 ## Vault Térkép
 
@@ -39,7 +42,8 @@ tags: [twinforge, moc, hub, status]
 - [[fablab-equipment-inventory]] — FabLab géppark leltár (Craftbot FLOW IDEX/XL, Formlabs Form 3B+, Rainbow RBL4060, Makeblock Laserbox, Brother BQ25/M280D, kéziszerszámok)
 - [[wiring-diagram]] — Teljes 12V/5V/3.3V táp-architektúra, 18-lábas ESP32-S3 bekötési táblázat, TMC2209/HX711 védelem és 5-lépéses füstmentes indítási teszt
 - [[procurement-bom-guide]] — Teljes beszerzési & rendelési útmutató (legolcsóbb külföldi + magyar árak, linkek, 3-kosaras stratégia szenzor-kompromisszum nélkül)
-- [[sze-pitch-onepager-and-outreach]] — SZE konzulens-shortlist (Dr. Monek Gergő Dávid, Dr. Ballagi Áron, Dr. Pozna Claudiu Radu), HSUP alumni stratégia, 1 oldalas pitch és küldésre kész e-mail sablonok
+- [[sze-pitch-onepager-and-outreach]] — SZE konzulens-shortlist (Dr. Monek Gergő Dávid, Dr. Ballagi Áron, Dr. Pozna Claudiu Radu), HSUP alumni stratégia, 1 oldalas pitch, 2 e-mail sablon és 3 perces élő demó-forgatókönyv
+- [[crash-course-core-concepts]] — 10 perces konyhanyelvű gyorstalpaló az 5 fő technológiáról (3D CoM, CoACD, MuJoCo/URDF súrlódás, mágneses dipólus, robot grasp)
 
 ### 05 — Prompt Library
 - [[prompt-looping-template]] — Szabványos Stage A Prompt Looping sablon
