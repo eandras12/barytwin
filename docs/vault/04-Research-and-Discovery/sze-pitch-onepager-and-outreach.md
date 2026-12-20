@@ -135,3 +135,59 @@ Egy **~55 000 Ft anyagköltségű**, asztali, 3D-nyomtatott mérőállomás és 
 > Üdvözlettel,  
 > **[Neved]**  
 > [Telefonszám]
+
+---
+
+## 5. 3 Perces Élő Demó-Forgatókönyv (Konzulensnek / Inkubátornak)
+
+### Előkészület a találkozó előtt (1 perc, még a folyosón)
+1. Terminálban indítsd el a teljes rendszert egyetlen paranccsal:
+   ```bash
+   cd ~/twinforge-3d && ./scripts/dev.sh
+   ```
+2. Nyisd meg Chrome/Safari-ban a `http://127.0.0.1:5173` oldalt (ellenőrizd, hogy fent zöld **`WS LIVE`** látszik).
+3. Legyen nyitva a második fülön vagy Preview-ban a 3D CAD összeállítás képe / `cad/exports/twinforge_assembly.step`, és a kinyomtatott (vagy PDF) **One-Pager**.
+
+---
+
+### Lépésről lépésre (3 perc, pontosan időzítve)
+
+#### 0:00 – 0:30 | A Probléma & A Hook (Ne még kattintgass!)
+- **Mit mondj:**
+  > *„Ha ma egy robotkarhoz szimulátorban (pl. MuJoCo-ban) akarunk betanítani egy megfogást, egy 3D szkenner csak a tárgy külsejét adja meg. Azt nem tudja megmondani, hol van a tárgy valódi súlypontja, mennyire csúszik szilikon ujjakon, vagy van-e benne rejtett fémsúly. A TwinForge 3D egy ~55 ezer Ft-os asztali szkenner, ami 3–5 perc alatt megméri mindezt, és szimulátor-kész fájlt exportál.”*
+
+#### 0:30 – 1:15 | Élő 3D Nézegető: Trükk-kocka (`trick_cube`) & Az 5 Réteg
+- **Mit kattints:** A jobb oldali panelen legyen kiválasztva a **`trick_cube`** (Trükk-kocka rejtett fémsúllyal), forgasd meg az egerrel a 3D modellt, majd kapcsold ki-be a felső gombokat sorban:
+  1. **`Mesh`** — vízzáró 3D geometria.
+  2. **`CoM`** — mutass rá, hogy a **súlypont el van tolva** a geometriai középpontból (és a jelvényen látszik a Flip-and-Stitch kereszt-validációs hiba mm-ben).
+  3. **`Magnetic X-Ray`** — *ez a „wow” pillanat!* Mutasd meg a hengeres mágneses hőtérképet és a **SciPy dipólus-lokalizáció** által becsült belső fémcsavar $(x, y, z)$ pontját.
+  4. **`Robot Grasp`** — mutasd meg, hogy a 2-ujjas robot-megfogáspont **nem a kocka közepére, hanem a valódi eltolt súlypont köré** számolódik, Force-Closure stabilitási mutatóval (`Q %`).
+
+#### 1:15 – 1:50 | Konkáv tárgy + CoACD + Valós MuJoCo Export (`l_bracket`)
+- **Mit kattints:**
+  1. Jobb oldalon válts át **`l_bracket`** profilra (automatikusan lefut a teljes 6-fázisú szkennelés, látszik az élő WebSocket telemetria).
+  2. Kapcsold be a **`CoACD Collision`** réteget!
+  3. **Mit mondj:** *„Konkáv tárgyaknál a sima befoglaló doboz rossz ütközést ad a szimulátorban. A backend valós CoACD konvex dekompozíciót futtat, itt látszik a 2 külön ütközőháló — és jobb oldalon egy kattintással letölthető a teljes 3×3-as tehetetlenségi tenzorral ellátott `.urdf` és a valós MuJoCo-val validált `.mjcf` fájl.”*
+
+#### 1:50 – 2:30 | Interaktív 40°-os Lejtő-Szimulátor (`FrictionLab`)
+- **Mit kattints:** Görgess le a **FrictionLab** (Rapier.js fizikai motor) szekcióhoz, húzd fel a dőlésszög-csúszkát (0° → 40°), és válts felületet (**`acrylic`** → **`silicone`**).
+- **Mit mondj:** *„A hardver 0–40° között megbillenti a tárgyat, a 120 fps OpenCV Optical Flow méri a megcsúszást, a háttérben pedig valós **MuJoCo** finomhangolja a statikus és dinamikus súrlódást (`mu_s`, `mu_k`). Itt látszik, hogy akrilon hamarabb csúszik meg, mint szilikon robotujj-betéten — a görbe pedig összeveti a mért és a szimulált csúszást.”*
+
+#### 2:30 – 3:00 | Bizonyíték & Záró Kérés (The Ask)
+- **Mit mutass:** A jobb panelen mutass rá a **`Mock / Serial`** hardver-váltóra (és ha van 10 mp, a CAD képre).
+- **Mit mondj:**
+  > *„Az ESP32-S3 C++20 firmware 108 unit teszttel, a Python backend 38 teszttel már zöld, és a 13 alkatrészes CAD is készen van a Mobilis FabLab 8 órás nyomtatási limitjére és lézervágójára szabva. Ami hiányzik, az pontosan ~55 500 Ft-nyi alkatrész az első fizikai prototípushoz. Szeretném kikérni a véleményét: látna-e benne lehetőséget közös AIR-Lab validációra / tanszéki prototípus-támogatásra?”* *(Inkubátornál: „Melyik programba érdemes ezzel becsatlakoznom végzősként?”)*
+
+---
+
+### 4 Kemény Kérdés, Amire Készülj Fel (és a Profi Válaszok)
+
+1. **„De te gazdaságinformatikus vagy — meg tudod építeni a hardvert is?”**
+   - **Válasz:** *„A teljes szoftvert, a C++20 ESP32-S3 firmware-t és a paraméteres 3D CAD-et már egyedül megírtam és leteszteltem. Az elektronika gyárilag kalibrált I2C Qwiic modulokból áll, a 3D nyomtatást/lézervágást pedig a Mobilis FabLabban csinálom — de pont ezért keresek mellé szakmai konzulenst (és akár egy mechatronikai társat) a fizikai mérések validálásához.”*
+2. **„Mennyire pontos a mágneses lokalizáció / nem zavarja a motor?”**
+   - **Válasz:** *„Fázis 0-ban teljes 3D mágneses háttértér-tárát (baseline) veszünk fel üres asztalon, és az MMC5983MA beépített SET/RESET lemágnesezését használjuk, a méréskor pedig a motorok árammentesíthetők (ENABLE pin). Így nem teljes 3D CT-t ígérünk, hanem robusztus dipólus-lokalizációt a fém súlypontjára.”*
+3. **„Miért nem elég egy sima 3D szkenner + konyhai mérleg?”**
+   - **Válasz:** *„A konyhai mérleg csak össztömeget ad, nem 3D súlypontot (`x, y, z`), nem súrlódási együtthatót szilikon vs. akril felületen, nem CoACD ütközőhálót és nem kész MuJoCo/URDF fájlt. A TwinForge ezt az egész kézi mérési és kalibrációs munkafolyamatot automatizálja 3–5 percre.”*
+4. **„Mi az üzleti modell? Ki fizetne ezért?”**
+   - **Válasz:** *„Egyetemi robotikai laborok, KKV automatizálási integrátorok (megfogó-teszteléshez) és AI/robotika csapatok, akik Sim2Real adatbázisokat építenek. A hardver olcsón (~150–250 EUR) skálázható, a hozzáadott érték pedig a szoftveres Real2Sim pipeline és az AI/CAD export.”*
+
