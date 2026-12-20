@@ -12,12 +12,13 @@ from pydantic import BaseModel, Field
 
 ProfileId = Literal["trick_cube", "gaming_mouse", "l_bracket"]
 SurfaceType = Literal["acrylic", "silicone", "fabric"]
+HardwareMode = Literal["mock", "serial"]
 
 
 class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
-    mode: Literal["mock"] = "mock"
-    version: str = "1.6.0-vs1"
+    mode: HardwareMode = "mock"
+    version: str = "1.6.0-s3"
 
 
 class ScanRequest(BaseModel):
@@ -142,6 +143,57 @@ class Sim2RealCalibrationData(BaseModel):
     simulated_curve: list[Sim2RealCurvePoint]
 
 
+class OpticalFlowResult(BaseModel):
+    fps: int
+    frame_count: int
+    tracked_features: int
+    slip_detected: bool
+    tip_over_detected: bool
+    slip_onset_angle_deg: Optional[float] = None
+    mu_s_cv: Optional[float] = None
+    mu_k_cv: Optional[float] = None
+    peak_displacement_mm: float
+    max_rotation_deg: float
+    confidence: float
+
+
+class AiAnalysisResult(BaseModel):
+    provider: Literal["offline_heuristic", "gemini_api"]
+    model: str = Field(..., max_length=120)
+    object_category: str = Field(..., max_length=160)
+    summary: str = Field(..., max_length=1200)
+    hidden_metal_alert: bool
+    hidden_metal_detail: str = Field(..., max_length=400)
+    grasp_recommendation: str = Field(..., max_length=600)
+    friction_risk_level: Literal["low", "medium", "high"]
+    engineering_notes: list[str] = Field(default_factory=list, max_length=12)
+
+
+class SerialPortInfo(BaseModel):
+    device: str
+    description: str
+
+
+class HardwareStatusResponse(BaseModel):
+    mode: HardwareMode
+    active_port: Optional[str] = None
+    connected: bool
+    available_ports: list[SerialPortInfo]
+
+
+class HardwareModeRequest(BaseModel):
+    mode: HardwareMode
+    port: Optional[str] = None
+
+
+class HardwareModeResponse(BaseModel):
+    mode: HardwareMode
+    active_port: Optional[str] = None
+    connected: bool
+    fallback_used: bool
+    message: str
+
+
 class DigitalTwinResult(BaseModel):
     profile_id: ProfileId
     name: str
@@ -153,6 +205,8 @@ class DigitalTwinResult(BaseModel):
     grasp_synthesis: GraspSynthesisResult
     coacd_collision: CoacdCollisionData
     sim2real: Sim2RealCalibrationData
+    optical_flow: OpticalFlowResult
+    ai_analysis: AiAnalysisResult
 
 
 class TelemetryFrame(BaseModel):

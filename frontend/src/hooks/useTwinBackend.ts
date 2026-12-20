@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   DigitalTwinResult,
   ExportFormat,
+  HardwareMode,
+  HardwareModeResponse,
+  HardwareStatusResponse,
   HealthResponse,
   ProfileInfo,
   SurfaceType,
@@ -24,12 +27,18 @@ export interface UseTwinBackendReturn {
   profiles: ProfileInfo[];
   twin: DigitalTwinResult | null;
   telemetry: TelemetryFrame | null;
+  hardwareStatus: HardwareStatusResponse | null;
+  hardwareMessage: string | null;
+  hardwareFallbackUsed: boolean;
+  isSwitchingHardware: boolean;
   wsStatus: WsStatus;
   isLoading: boolean;
   isScanning: boolean;
   error: string | null;
   startScan: (profileId: string, surface: SurfaceType, seed?: number) => Promise<void>;
   refreshLatest: () => Promise<void>;
+  refreshPorts: () => Promise<void>;
+  switchHardwareMode: (mode: HardwareMode, port?: string | null) => Promise<void>;
   getExportUrl: (fmt: ExportFormat) => string;
 }
 
@@ -44,6 +53,10 @@ export function useTwinBackend(): UseTwinBackendReturn {
   const [profiles, setProfiles] = useState<ProfileInfo[]>(DEFAULT_PROFILES);
   const [twin, setTwin] = useState<DigitalTwinResult | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryFrame | null>(null);
+  const [hardwareStatus, setHardwareStatus] = useState<HardwareStatusResponse | null>(null);
+  const [hardwareMessage, setHardwareMessage] = useState<string | null>(null);
+  const [hardwareFallbackUsed, setHardwareFallbackUsed] = useState<boolean>(false);
+  const [isSwitchingHardware, setIsSwitchingHardware] = useState<boolean>(false);
   const [wsStatus, setWsStatus] = useState<WsStatus>('connecting');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isScanning, setIsScanning] = useState<boolean>(false);
@@ -52,6 +65,7 @@ export function useTwinBackend(): UseTwinBackendReturn {
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const mountedRef = useRef<boolean>(true);
+  const hwReqIdRef = useRef<number>(0);
 
   const refreshLatest = useCallback(async () => {
     try {
@@ -72,7 +86,69 @@ export function useTwinBackend(): UseTwinBackendReturn {
     }
   }, []);
 
-  // Initial REST bootstrap: health, profiles, latest twin
+  const refreshPorts = useCallback(async () => {
+    const reqId = ++hwReqIdRef.current;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/hardware/ports`);
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} fetching serial ports`);
+      }
+      const data = (await res.json()) as HardwareStatusResponse;
+      if (mountedRef.current && reqId === hwReqIdRef.current) {
+        setHardwareStatus(data);
+      }
+    } catch (err) {
+      if (mountedRef.current && reqId === hwReqIdRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to list serial ports';
+        setHardwareMessage(msg);
+      }
+    }
+  }, []);
+
+  const switchHardwareMode = useCallback(
+    async (mode: HardwareMode, port?: string | null) => {
+      const reqId = ++hwReqIdRef.current;
+      setIsSwitchingHardware(true);
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/hardware/mode`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode,
+            port: port ?? null,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status} switching hardware mode`);
+        }
+        const data = (await res.json()) as HardwareModeResponse;
+        if (mountedRef.current && reqId === hwReqIdRef.current) {
+          setHardwareStatus((prev) => ({
+            mode: data.mode,
+            active_port: data.active_port,
+            connected: data.connected,
+            available_ports: prev?.available_ports ?? [],
+          }));
+          setHardwareMessage(data.message || null);
+          setHardwareFallbackUsed(Boolean(data.fallback_used));
+          setHealth((prev) => (prev ? { ...prev, mode: data.mode } : prev));
+        }
+      } catch (err) {
+        if (mountedRef.current && reqId === hwReqIdRef.current) {
+          const msg = err instanceof Error ? err.message : 'Failed to switch hardware mode';
+          setHardwareMessage(msg);
+          setHardwareFallbackUsed(true);
+        }
+      } finally {
+        if (mountedRef.current && reqId === hwReqIdRef.current) {
+          setIsSwitchingHardware(false);
+        }
+      }
+    },
+    []
+  );
+
+  // Initial REST bootstrap: health, profiles, latest twin, hardware ports
   useEffect(() => {
     mountedRef.current = true;
     const controller = new AbortController();
@@ -80,10 +156,11 @@ export function useTwinBackend(): UseTwinBackendReturn {
     async function bootstrap() {
       setIsLoading(true);
       try {
-        const [healthRes, profilesRes, latestRes] = await Promise.allSettled([
+        const [healthRes, profilesRes, latestRes, portsRes] = await Promise.allSettled([
           fetch(`${API_BASE_URL}/api/health`, { signal: controller.signal }),
           fetch(`${API_BASE_URL}/api/profiles`, { signal: controller.signal }),
           fetch(`${API_BASE_URL}/api/twin/latest`, { signal: controller.signal }),
+          fetch(`${API_BASE_URL}/api/hardware/ports`, { signal: controller.signal }),
         ]);
 
         if (!mountedRef.current) return;
@@ -97,6 +174,10 @@ export function useTwinBackend(): UseTwinBackendReturn {
           if (Array.isArray(parsedProfiles) && parsedProfiles.length > 0) {
             setProfiles(parsedProfiles);
           }
+        }
+
+        if (portsRes.status === 'fulfilled' && portsRes.value.ok) {
+          setHardwareStatus((await portsRes.value.json()) as HardwareStatusResponse);
         }
 
         if (latestRes.status === 'fulfilled' && latestRes.value.ok) {
@@ -280,12 +361,18 @@ export function useTwinBackend(): UseTwinBackendReturn {
     profiles,
     twin,
     telemetry,
+    hardwareStatus,
+    hardwareMessage,
+    hardwareFallbackUsed,
+    isSwitchingHardware,
     wsStatus,
     isLoading,
     isScanning,
     error,
     startScan,
     refreshLatest,
+    refreshPorts,
+    switchHardwareMode,
     getExportUrl,
   };
 }

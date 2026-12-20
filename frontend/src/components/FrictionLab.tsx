@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-import { Activity, Gauge, Pause, Play, RotateCcw, TrendingUp } from 'lucide-react';
+import { Activity, Eye, Gauge, Pause, Play, RotateCcw, TrendingUp } from 'lucide-react';
 import type { DigitalTwinResult, SurfaceType } from '../types/twin';
 import { backendToThree } from '../utils/coords';
 
@@ -780,6 +780,77 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
           </div>
         </div>
       </div>
+
+      {/* 120 fps OpenCV Optical Flow Telemetry Strip */}
+      {twin?.optical_flow && (
+        <div
+          aria-label="OpenCV Optical Flow Telemetry"
+          className="flex flex-col gap-2.5 rounded-lg border border-surface-700/80 bg-surface-950/75 p-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Eye className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-200">
+                OpenCV LK {twin.optical_flow.fps} fps
+              </span>
+              <span className="rounded border border-surface-700 bg-surface-850 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                {twin.optical_flow.frame_count} frames · conf {(twin.optical_flow.confidence * 100).toFixed(0)}%
+              </span>
+            </div>
+
+            {twin.optical_flow.tip_over_detected ? (
+              <span className="rounded-full border border-rose-500/50 bg-rose-500/15 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-rose-200">
+                TIP-OVER DETECTED
+              </span>
+            ) : twin.optical_flow.slip_detected ? (
+              <span className="rounded-full border border-cyan-400/50 bg-cyan-500/15 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-cyan-200">
+                SLIP DETECTED
+              </span>
+            ) : (
+              <span className="rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-amber-200">
+                NO SLIP
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 font-mono text-xs sm:grid-cols-4">
+            <div className="rounded-md border border-surface-700/60 bg-surface-900/85 px-2.5 py-1.5">
+              <div className="text-[10px] text-slate-400">μs_cv / μk_cv</div>
+              <div className="font-semibold text-cyan-300">
+                {twin.optical_flow.mu_s_cv != null
+                  ? twin.optical_flow.mu_s_cv.toFixed(3)
+                  : '—'}{' '}
+                /{' '}
+                {twin.optical_flow.mu_k_cv != null
+                  ? twin.optical_flow.mu_k_cv.toFixed(3)
+                  : '—'}
+              </div>
+            </div>
+            <div className="rounded-md border border-surface-700/60 bg-surface-900/85 px-2.5 py-1.5">
+              <div className="text-[10px] text-slate-400">Tracked Features</div>
+              <div className="font-semibold text-slate-100">
+                {twin.optical_flow.tracked_features} pts
+              </div>
+            </div>
+            <div className="rounded-md border border-surface-700/60 bg-surface-900/85 px-2.5 py-1.5">
+              <div className="text-[10px] text-slate-400">Peak Δs</div>
+              <div className="font-semibold text-slate-100">
+                {twin.optical_flow.peak_displacement_mm.toFixed(1)} mm
+              </div>
+            </div>
+            <div className="rounded-md border border-surface-700/60 bg-surface-900/85 px-2.5 py-1.5">
+              <div className="text-[10px] text-slate-400">Max Rot</div>
+              <div
+                className={`font-semibold ${
+                  twin.optical_flow.tip_over_detected ? 'text-rose-300' : 'text-slate-100'
+                }`}
+              >
+                {twin.optical_flow.max_rotation_deg.toFixed(1)}°
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Measured (120 fps) vs. Calibrated MuJoCo Sim2Real Comparison Panel */}
       {sim2realChart && (

@@ -188,7 +188,7 @@ def test_ac6_fastapi_rest_and_websocket() -> None:
     # GET /api/health
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
-    assert r_health.json() == {"status": "ok", "mode": "mock", "version": "1.6.0-vs1"}
+    assert r_health.json() == {"status": "ok", "mode": "mock", "version": "1.6.0-s3"}
 
     # GET /api/profiles
     r_profiles = client.get("/api/profiles")

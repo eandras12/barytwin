@@ -9,3 +9,5 @@ coacd>=1.0.0
 mujoco>=3.0.0
 pytest>=8.0.0
 httpx>=0.27.0
+pyserial>=3.5
+opencv-python-headless>=4.9.0

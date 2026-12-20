@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Cpu, RefreshCw, Wifi, WifiOff } from 'lucide-react';
+import { AiInspectorCard } from './components/AiInspectorCard';
 import { FrictionLab } from './components/FrictionLab';
 import { LayerSwitcher } from './components/LayerSwitcher';
 import { TelemetryPanel } from './components/TelemetryPanel';
@@ -13,12 +14,18 @@ export default function App() {
     profiles,
     twin,
     telemetry,
+    hardwareStatus,
+    hardwareMessage,
+    hardwareFallbackUsed,
+    isSwitchingHardware,
     wsStatus,
     isLoading,
     isScanning,
     error,
     startScan,
     refreshLatest,
+    refreshPorts,
+    switchHardwareMode,
     getExportUrl,
   } = useTwinBackend();
 
@@ -77,8 +84,15 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-            <span className="rounded-md border border-surface-700 bg-surface-900 px-2.5 py-1 uppercase text-amber-300">
-              MODE: {health?.mode ?? 'MOCK'} {health?.version ? `v${health.version}` : ''}
+            <span
+              className={`rounded-md border px-2.5 py-1 uppercase ${
+                (hardwareStatus?.mode ?? health?.mode) === 'serial'
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                  : 'border-surface-700 bg-surface-900 text-amber-300'
+              }`}
+            >
+              MODE: {hardwareStatus?.mode ?? health?.mode ?? 'mock'}{' '}
+              {health?.version ? `v${health.version}` : ''}
             </span>
 
             {wsStatus === 'connected' ? (
@@ -130,6 +144,7 @@ export default function App() {
               selectedSurface={selectedSurface}
               onSelectSurface={handleSurfaceChange}
             />
+            <AiInspectorCard analysis={twin?.ai_analysis} />
           </div>
 
           {/* Right Live Telemetry & Scanner Controls */}
@@ -146,6 +161,12 @@ export default function App() {
                 telemetry={telemetry}
                 twin={twin}
                 getExportUrl={getExportUrl}
+                hardwareStatus={hardwareStatus}
+                hardwareMessage={hardwareMessage}
+                hardwareFallbackUsed={hardwareFallbackUsed}
+                isSwitchingHardware={isSwitchingHardware}
+                onRefreshPorts={() => void refreshPorts()}
+                onSwitchHardwareMode={(mode, port) => void switchHardwareMode(mode, port)}
               />
             </div>
           </div>

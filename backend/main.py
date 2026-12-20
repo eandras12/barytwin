@@ -1,20 +1,32 @@
-"""FastAPI REST + WebSocket backend for TwinForge 3D Vertical Slice 1."""
+"""FastAPI REST + WebSocket backend for TwinForge 3D (Spiral 3)."""
 
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import logging
 import os
 import re
-from typing import Any, Dict, List, Literal, Optional, Set
+from typing import Any, AsyncIterator, Dict, List, Literal, Optional, Set
 
 from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 
 from backend.hardware.mock_hardware import list_profiles
+from backend.hardware.serial_bridge import (
+    DEFAULT_TIMEOUT_S,
+    PySerialTransport,
+    SerialHardwareBridge,
+    is_allowed_serial_port,
+    list_serial_ports,
+)
 from backend.models import (
     DigitalTwinResult,
+    HardwareMode,
+    HardwareModeRequest,
+    HardwareModeResponse,
+    HardwareStatusResponse,
     HealthResponse,
     ProfileInfo,
     ScanRequest,
@@ -30,10 +42,19 @@ def _get_cors_origins() -> List[str]:
     return origins or ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    try:
+        yield
+    finally:
+        await asyncio.to_thread(hardware_manager._close_bridge_sync)
+
+
 app = FastAPI(
     title="TwinForge 3D Backend",
-    version="1.6.0-vs1",
-    description="Real2Sim Physical Digital Twin Scanner API (Vertical Slice 1 - Mock Mode).",
+    version="1.6.0-s3",
+    description="Real2Sim Physical Digital Twin Scanner API (Mock + ESP32-S3 Serial + OpenCV Flow + AI Inspector).",
+    lifespan=_lifespan,
 )
 
 app.add_middleware(
@@ -69,15 +90,138 @@ class TelemetryConnectionManager:
             self._connections.discard(ws)
 
 
+class HardwareModeManager:
+    """Thread-safe / async-safe manager for switching between Mock and ESP32-S3 Serial modes."""
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self.mode: HardwareMode = "mock"
+        self.active_port: Optional[str] = None
+        self.bridge: Optional[SerialHardwareBridge] = None
+
+    @property
+    def connected(self) -> bool:
+        return bool(self.mode == "serial" and self.bridge is not None and self.bridge.is_open)
+
+    def _close_bridge_sync(self) -> None:
+        if self.bridge is not None:
+            try:
+                self.bridge.close()
+            except Exception:
+                pass
+            self.bridge = None
+
+    def _open_serial_sync(self, port: str) -> SerialHardwareBridge:
+        transport = PySerialTransport(port=port, timeout_s=DEFAULT_TIMEOUT_S)
+        bridge = SerialHardwareBridge(transport=transport, timeout_s=DEFAULT_TIMEOUT_S)
+        try:
+            # Verify live ESP32-S3 NDJSON protocol handshake before reporting connected=True
+            bridge.read_sensors()
+        except Exception:
+            bridge.close()
+            raise
+        return bridge
+
+    async def get_status(self) -> HardwareStatusResponse:
+        ports = await asyncio.to_thread(list_serial_ports)
+        return HardwareStatusResponse(
+            mode=self.mode,
+            active_port=self.active_port,
+            connected=self.connected,
+            available_ports=ports,
+        )
+
+    async def set_mode(self, req: HardwareModeRequest) -> HardwareModeResponse:
+        async with self._lock:
+            if req.mode == "mock":
+                await asyncio.to_thread(self._close_bridge_sync)
+                self.mode = "mock"
+                self.active_port = None
+                return HardwareModeResponse(
+                    mode="mock",
+                    active_port=None,
+                    connected=False,
+                    fallback_used=False,
+                    message="Switched to deterministic Mock Hardware mode.",
+                )
+
+            port = (req.port or "").strip()
+            if not port:
+                await asyncio.to_thread(self._close_bridge_sync)
+                self.mode = "mock"
+                self.active_port = None
+                return HardwareModeResponse(
+                    mode="mock",
+                    active_port=None,
+                    connected=False,
+                    fallback_used=True,
+                    message="No serial port specified; safely remaining in Mock Hardware mode.",
+                )
+
+            enumerated = await asyncio.to_thread(list_serial_ports)
+            available_devices = [p.device for p in enumerated]
+            if not is_allowed_serial_port(port, available_devices):
+                await asyncio.to_thread(self._close_bridge_sync)
+                self.mode = "mock"
+                self.active_port = None
+                return HardwareModeResponse(
+                    mode="mock",
+                    active_port=None,
+                    connected=False,
+                    fallback_used=True,
+                    message=(
+                        f"Rejected port '{port}' (not an enumerated USB-CDC ESP32-S3 device); "
+                        "safely remaining in Mock Hardware mode."
+                    ),
+                )
+
+            await asyncio.to_thread(self._close_bridge_sync)
+            try:
+                bridge = await asyncio.to_thread(self._open_serial_sync, port)
+                self.bridge = bridge
+                self.mode = "serial"
+                self.active_port = port
+                return HardwareModeResponse(
+                    mode="serial",
+                    active_port=port,
+                    connected=True,
+                    fallback_used=False,
+                    message=f"Connected to ESP32-S3 serial hardware on {port}.",
+                )
+            except Exception as exc:
+                self.bridge = None
+                self.mode = "mock"
+                self.active_port = None
+                logger.warning("Failed to open serial port '%s': %s", port, exc)
+                return HardwareModeResponse(
+                    mode="mock",
+                    active_port=None,
+                    connected=False,
+                    fallback_used=True,
+                    message=f"Could not open serial port '{port}'; safely fell back to Mock Hardware mode.",
+                )
+
+
 logger = logging.getLogger("twinforge.backend")
 ws_manager = TelemetryConnectionManager()
+hardware_manager = HardwareModeManager()
 _scan_lock = asyncio.Lock()
 _latest_twin: Optional[DigitalTwinResult] = None
 
 
 @app.get("/api/health", response_model=HealthResponse)
 async def get_health() -> HealthResponse:
-    return HealthResponse()
+    return HealthResponse(mode=hardware_manager.mode)
+
+
+@app.get("/api/hardware/ports", response_model=HardwareStatusResponse)
+async def get_hardware_ports() -> HardwareStatusResponse:
+    return await hardware_manager.get_status()
+
+
+@app.post("/api/hardware/mode", response_model=HardwareModeResponse)
+async def post_hardware_mode(request: HardwareModeRequest) -> HardwareModeResponse:
+    return await hardware_manager.set_mode(request)
 
 
 @app.get("/api/profiles", response_model=List[ProfileInfo])

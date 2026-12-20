@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Check,
   CheckCircle2,
   Compass,
@@ -8,12 +9,16 @@ import {
   Loader2,
   Magnet,
   Play,
+  RefreshCw,
   Scale,
   ShieldAlert,
+  Usb,
 } from 'lucide-react';
 import type {
   DigitalTwinResult,
   ExportFormat,
+  HardwareMode,
+  HardwareStatusResponse,
   ProfileInfo,
   SurfaceType,
   TelemetryFrame,
@@ -30,6 +35,12 @@ interface TelemetryPanelProps {
   telemetry: TelemetryFrame | null;
   twin: DigitalTwinResult | null;
   getExportUrl: (fmt: ExportFormat) => string;
+  hardwareStatus: HardwareStatusResponse | null;
+  hardwareMessage: string | null;
+  hardwareFallbackUsed: boolean;
+  isSwitchingHardware: boolean;
+  onRefreshPorts: () => void;
+  onSwitchHardwareMode: (mode: HardwareMode, port?: string | null) => void;
 }
 
 const EXPORT_FORMATS: Array<{ fmt: ExportFormat; label: string; desc: string }> = [
@@ -55,10 +66,40 @@ export function TelemetryPanel({
   telemetry,
   twin,
   getExportUrl,
+  hardwareStatus,
+  hardwareMessage,
+  hardwareFallbackUsed,
+  isSwitchingHardware,
+  onRefreshPorts,
+  onSwitchHardwareMode,
 }: TelemetryPanelProps) {
   const [exportingFmt, setExportingFmt] = useState<ExportFormat | null>(null);
   const [exportedFmt, setExportedFmt] = useState<ExportFormat | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [selectedPort, setSelectedPort] = useState<string>('');
+  const [serialPanelOpen, setSerialPanelOpen] = useState<boolean>(false);
+
+  const availablePorts = hardwareStatus?.available_ports ?? [];
+  const activeHardwareMode: HardwareMode = hardwareStatus?.mode ?? 'mock';
+
+  useEffect(() => {
+    if (hardwareStatus?.active_port) {
+      setSelectedPort(hardwareStatus.active_port);
+    } else if (!selectedPort && availablePorts.length > 0) {
+      setSelectedPort(availablePorts[0].device);
+    }
+  }, [hardwareStatus?.active_port, availablePorts, selectedPort]);
+
+  const handleSelectMock = () => {
+    setSerialPanelOpen(false);
+    onSwitchHardwareMode('mock', null);
+  };
+
+  const handleSelectSerial = () => {
+    setSerialPanelOpen(true);
+    const portToUse = selectedPort || availablePorts[0]?.device || null;
+    onSwitchHardwareMode('serial', portToUse);
+  };
 
   const handleExport = async (fmt: ExportFormat) => {
     setExportingFmt(fmt);
@@ -121,6 +162,131 @@ export function TelemetryPanel({
         <span className="rounded-md border border-surface-700 bg-surface-850 px-2 py-0.5 font-mono text-[11px] uppercase text-cyan-300">
           {phaseLabel}
         </span>
+      </div>
+
+      {/* Hardware Mode Switcher (MOCK / ESP32 SERIAL) */}
+      <div className="space-y-2 rounded-lg border border-surface-700/70 bg-surface-850/70 p-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+            <Usb className="h-3.5 w-3.5 text-cyan-400" />
+            <span>Hardware Mode</span>
+          </div>
+          <span
+            className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+              activeHardwareMode === 'serial' && hardwareStatus?.connected
+                ? 'bg-emerald-500/15 text-emerald-300'
+                : hardwareFallbackUsed
+                  ? 'bg-amber-500/15 text-amber-200'
+                  : 'bg-surface-900 text-slate-300'
+            }`}
+          >
+            {activeHardwareMode === 'serial' && hardwareStatus?.connected
+              ? 'ESP32 LIVE'
+              : hardwareFallbackUsed
+                ? 'MOCK FALLBACK'
+                : 'MOCK SIM'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            data-hw-mode="mock"
+            disabled={isScanning || isSwitchingHardware}
+            onClick={handleSelectMock}
+            className={`rounded-md border px-2.5 py-1.5 font-mono text-[11px] font-semibold uppercase transition ${
+              activeHardwareMode === 'mock' && !serialPanelOpen
+                ? 'border-cyan-400/70 bg-cyan-500/15 text-cyan-200'
+                : activeHardwareMode === 'mock'
+                  ? 'border-cyan-400/40 bg-cyan-500/10 text-cyan-200'
+                  : 'border-surface-700 bg-surface-900 text-slate-400 hover:border-slate-500 hover:text-slate-200'
+            } disabled:opacity-50`}
+          >
+            MOCK
+          </button>
+          <button
+            type="button"
+            data-hw-mode="serial"
+            disabled={isScanning || isSwitchingHardware}
+            onClick={handleSelectSerial}
+            className={`rounded-md border px-2.5 py-1.5 font-mono text-[11px] font-semibold uppercase transition ${
+              activeHardwareMode === 'serial'
+                ? 'border-emerald-400/70 bg-emerald-500/15 text-emerald-200'
+                : serialPanelOpen
+                  ? 'border-amber-400/60 bg-amber-500/10 text-amber-200'
+                  : 'border-surface-700 bg-surface-900 text-slate-400 hover:border-slate-500 hover:text-slate-200'
+            } disabled:opacity-50`}
+          >
+            ESP32 SERIAL
+          </button>
+        </div>
+
+        {(serialPanelOpen || activeHardwareMode === 'serial') && (
+          <div className="flex items-center gap-1.5">
+            <select
+              aria-label="ESP32 Serial Port"
+              value={selectedPort}
+              onChange={(e) => {
+                const nextPort = e.target.value;
+                setSelectedPort(nextPort);
+                if (nextPort) {
+                  onSwitchHardwareMode('serial', nextPort);
+                }
+              }}
+              disabled={isScanning || isSwitchingHardware}
+              className="min-w-0 flex-1 rounded-md border border-surface-700 bg-surface-900 px-2 py-1.5 font-mono text-[11px] text-slate-200 outline-none transition focus:border-cyan-400 disabled:opacity-50"
+            >
+              {availablePorts.length === 0 ? (
+                <option value="">No ESP32 USB-CDC port detected</option>
+              ) : (
+                availablePorts.map((p) => (
+                  <option key={p.device} value={p.device}>
+                    {p.device} — {p.description}
+                  </option>
+                ))
+              )}
+            </select>
+            {selectedPort && (
+              <button
+                type="button"
+                onClick={() => onSwitchHardwareMode('serial', selectedPort)}
+                disabled={isScanning || isSwitchingHardware}
+                className="shrink-0 rounded-md border border-emerald-400/50 bg-emerald-500/15 px-2 py-1.5 font-mono text-[10px] font-semibold uppercase text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
+              >
+                Connect
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onRefreshPorts}
+              disabled={isScanning || isSwitchingHardware}
+              title="Refresh serial ports"
+              aria-label="Refresh serial ports"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-surface-700 bg-surface-900 text-slate-300 transition hover:border-cyan-400/60 hover:text-cyan-200 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isSwitchingHardware ? 'animate-spin' : ''}`}
+              />
+            </button>
+          </div>
+        )}
+
+        {hardwareMessage && (
+          <div
+            className={`flex items-start gap-1.5 rounded-md border px-2 py-1.5 font-mono text-[10px] leading-snug ${
+              hardwareFallbackUsed
+                ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                : activeHardwareMode === 'serial' && hardwareStatus?.connected
+                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                  : 'border-surface-700 bg-surface-900/90 text-slate-300'
+            }`}
+          >
+            {hardwareFallbackUsed && (
+              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-400" />
+            )}
+            <span className="min-w-0 break-words">{hardwareMessage}</span>
+          </div>
+        )}
       </div>
 
       {/* Profile Selector */}

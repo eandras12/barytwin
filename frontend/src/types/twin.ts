@@ -126,6 +126,55 @@ export interface Sim2RealCalibrationData {
 }
 
 export type ExportFormat = 'urdf' | 'mjcf' | 'glb';
+export type HardwareMode = 'mock' | 'serial';
+export type AiProvider = 'offline_heuristic' | 'gemini_api';
+export type FrictionRiskLevel = 'low' | 'medium' | 'high';
+
+export interface OpticalFlowResult {
+  fps: number;
+  frame_count: number;
+  tracked_features: number;
+  slip_detected: boolean;
+  tip_over_detected: boolean;
+  slip_onset_angle_deg: number | null;
+  mu_s_cv: number | null;
+  mu_k_cv: number | null;
+  peak_displacement_mm: number;
+  max_rotation_deg: number;
+  confidence: number;
+}
+
+export interface AiAnalysisResult {
+  provider: AiProvider | string;
+  model: string;
+  object_category: string;
+  summary: string;
+  hidden_metal_alert: boolean;
+  hidden_metal_detail: string;
+  grasp_recommendation: string;
+  friction_risk_level: FrictionRiskLevel | string;
+  engineering_notes: string[];
+}
+
+export interface SerialPortInfo {
+  device: string;
+  description: string;
+}
+
+export interface HardwareStatusResponse {
+  mode: HardwareMode;
+  active_port: string | null;
+  connected: boolean;
+  available_ports: SerialPortInfo[];
+}
+
+export interface HardwareModeResponse {
+  mode: HardwareMode;
+  active_port: string | null;
+  connected: boolean;
+  fallback_used?: boolean;
+  message: string;
+}
 
 export interface DigitalTwinResult {
   profile_id: string;
@@ -138,6 +187,8 @@ export interface DigitalTwinResult {
   grasp_synthesis: GraspSynthesisData;
   coacd_collision?: CoacdCollisionData;
   sim2real?: Sim2RealCalibrationData;
+  optical_flow?: OpticalFlowResult;
+  ai_analysis?: AiAnalysisResult;
 }
 
 export interface TelemetryFrame {
