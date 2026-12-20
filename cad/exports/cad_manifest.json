@@ -1,19 +1,68 @@
 {
-  "01_base_frame": {
-    "printer": "Craftbot FLOW IDEX (425x250x250)",
+  "01a_base_deck_laser": {
+    "machine": "Rainbow RBL4060 Laser (5 mm plywood, 2 min)",
+    "est_hours": 0.05,
+    "under_8h_mobilis_limit": true,
     "bbox_mm": [
       330.0,
       236.0,
-      74.0
+      5.0
     ],
-    "volume_cm3": 900.07,
+    "volume_cm3": 388.03,
     "watertight": true,
-    "step": "cad/exports/01_base_frame.step",
-    "stl": "cad/exports/01_base_frame.stl",
-    "3mf": "cad/exports/01_base_frame.3mf"
+    "step": "cad/exports/01a_base_deck_laser.step",
+    "stl": "cad/exports/01a_base_deck_laser.stl",
+    "3mf": "cad/exports/01a_base_deck_laser.3mf"
+  },
+  "01b_trunnion_post": {
+    "machine": "Craftbot FLOW IDEX (print 2x, ~1.2h each)",
+    "est_hours": 1.2,
+    "under_8h_mobilis_limit": true,
+    "bbox_mm": [
+      60.0,
+      26.0,
+      69.0
+    ],
+    "volume_cm3": 37.53,
+    "watertight": true,
+    "step": "cad/exports/01b_trunnion_post.step",
+    "stl": "cad/exports/01b_trunnion_post.stl",
+    "3mf": "cad/exports/01b_trunnion_post.3mf"
+  },
+  "01c_tilt_motor_bracket": {
+    "machine": "Craftbot FLOW IDEX (~1.5h)",
+    "est_hours": 1.5,
+    "under_8h_mobilis_limit": true,
+    "bbox_mm": [
+      52.0,
+      24.0,
+      52.0
+    ],
+    "volume_cm3": 27.5,
+    "watertight": true,
+    "step": "cad/exports/01c_tilt_motor_bracket.step",
+    "stl": "cad/exports/01c_tilt_motor_bracket.stl",
+    "3mf": "cad/exports/01c_tilt_motor_bracket.3mf"
+  },
+  "01d_electronics_tray": {
+    "machine": "Craftbot FLOW IDEX (~1.8h)",
+    "est_hours": 1.8,
+    "under_8h_mobilis_limit": true,
+    "bbox_mm": [
+      64.0,
+      110.0,
+      14.0
+    ],
+    "volume_cm3": 41.19,
+    "watertight": true,
+    "step": "cad/exports/01d_electronics_tray.step",
+    "stl": "cad/exports/01d_electronics_tray.stl",
+    "3mf": "cad/exports/01d_electronics_tray.3mf"
   },
   "02_tilt_cradle": {
-    "printer": "Craftbot FLOW IDEX (425x250x250)",
+    "machine": "Craftbot FLOW IDEX (~5.5h)",
+    "est_hours": 5.5,
+    "under_8h_mobilis_limit": true,
     "bbox_mm": [
       176.0,
       166.0,
@@ -26,7 +75,9 @@
     "3mf": "cad/exports/02_tilt_cradle.3mf"
   },
   "03_loadcell_spider": {
-    "printer": "Craftbot FLOW IDEX (425x250x250)",
+    "machine": "Craftbot FLOW IDEX (~2.8h)",
+    "est_hours": 2.8,
+    "under_8h_mobilis_limit": true,
     "bbox_mm": [
       140.03,
       161.69,
@@ -39,7 +90,9 @@
     "3mf": "cad/exports/03_loadcell_spider.3mf"
   },
   "04_turntable_platter": {
-    "printer": "Craftbot FLOW IDEX (425x250x250)",
+    "machine": "Craftbot FLOW IDEX (~4.5h)",
+    "est_hours": 4.5,
+    "under_8h_mobilis_limit": true,
     "bbox_mm": [
       162.0,
       162.0,
@@ -52,7 +105,9 @@
     "3mf": "cad/exports/04_turntable_platter.3mf"
   },
   "05_slip_insert_frame": {
-    "printer": "Rainbow RBL4060 Laser (DXF) / Craftbot IDEX",
+    "machine": "Rainbow RBL4060 Laser (3 mm acrylic, 2 min)",
+    "est_hours": 0.05,
+    "under_8h_mobilis_limit": true,
     "bbox_mm": [
       149.67,
       150.0,
@@ -64,21 +119,40 @@
     "stl": "cad/exports/05_slip_insert_frame.stl",
     "3mf": "cad/exports/05_slip_insert_frame.3mf"
   },
-  "06a_z_rail_tower": {
-    "printer": "Craftbot FLOW XL (300x200x500)",
+  "06a_z_base_block": {
+    "machine": "Craftbot FLOW IDEX (~2.2h)",
+    "est_hours": 2.2,
+    "under_8h_mobilis_limit": true,
     "bbox_mm": [
       70.0,
       80.0,
-      220.0
+      24.0
     ],
-    "volume_cm3": 299.65,
+    "volume_cm3": 121.19,
     "watertight": true,
-    "step": "cad/exports/06a_z_rail_tower.step",
-    "stl": "cad/exports/06a_z_rail_tower.stl",
-    "3mf": "cad/exports/06a_z_rail_tower.3mf"
+    "step": "cad/exports/06a_z_base_block.step",
+    "stl": "cad/exports/06a_z_base_block.stl",
+    "3mf": "cad/exports/06a_z_base_block.3mf"
+  },
+  "06c_z_top_cap": {
+    "machine": "Craftbot FLOW IDEX (~1.5h)",
+    "est_hours": 1.5,
+    "under_8h_mobilis_limit": true,
+    "bbox_mm": [
+      58.0,
+      64.0,
+      20.0
+    ],
+    "volume_cm3": 64.12,
+    "watertight": true,
+    "step": "cad/exports/06c_z_top_cap.step",
+    "stl": "cad/exports/06c_z_top_cap.stl",
+    "3mf": "cad/exports/06c_z_top_cap.3mf"
   },
   "06b_mag_carriage": {
-    "printer": "Craftbot FLOW IDEX / Formlabs Form 3B+",
+    "machine": "Craftbot FLOW IDEX / Formlabs 3B+ (~1.5h)",
+    "est_hours": 1.5,
+    "under_8h_mobilis_limit": true,
     "bbox_mm": [
       69.0,
       60.0,
@@ -91,21 +165,30 @@
     "3mf": "cad/exports/06b_mag_carriage.3mf"
   },
   "07_led_ring_and_phone_mount": {
-    "printer": "Craftbot FLOW IDEX (425x250x250)",
+    "machine": "Craftbot FLOW IDEX (~3.8h, flipped)",
+    "est_hours": 3.8,
+    "under_8h_mobilis_limit": true,
     "bbox_mm": [
       234.0,
       246.0,
       16.0
     ],
-    "volume_cm3": 159.94,
+    "volume_cm3": 173.06,
     "watertight": true,
     "step": "cad/exports/07_led_ring_and_phone_mount.step",
     "stl": "cad/exports/07_led_ring_and_phone_mount.stl",
     "3mf": "cad/exports/07_led_ring_and_phone_mount.3mf"
   },
-  "05_slip_insert_laser": {
-    "printer": "Rainbow RBL4060 (80W CO2, 580x400) / Makeblock Laserbox",
-    "dxf_r14": "cad/exports/05_slip_insert_laser_r12.dxf",
-    "svg": "cad/exports/05_slip_insert_laser.svg"
+  "laser_cut_sheets": {
+    "01a_base_deck_laser": {
+      "machine": "Rainbow RBL4060 (CO2 80W, 5 mm plywood/acrylic \u2014 2 min)",
+      "dxf": "cad/exports/01a_base_deck_laser_r12.dxf",
+      "svg": "cad/exports/01a_base_deck_laser.svg"
+    },
+    "05_slip_insert_laser": {
+      "machine": "Rainbow RBL4060 / Makeblock Laserbox (3 mm acrylic \u2014 2 min)",
+      "dxf": "cad/exports/05_slip_insert_laser_r12.dxf",
+      "svg": "cad/exports/05_slip_insert_laser.svg"
+    }
   }
 }

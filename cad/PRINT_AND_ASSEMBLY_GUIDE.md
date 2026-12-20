@@ -4,41 +4,43 @@
 
 ---
 
-## 0. Mielőtt bemész a FabLabba (Pendrive előkészítése)
+## 0. Mielőtt bemész a Mobilis FabLabba (Pendrive előkészítése)
+
+> **Mobilis FabLab 8 órás szabály (100%-ban betartva!):** A tervezést átalakítottuk úgy, hogy **EGYETLEN 3D-nyomtatott alkatrész sem haladja meg az 5.5–6 órát**, a nagy alaplapot pedig **2 perc alatt lézervágod ki 5 mm-es rétegelt lemezből**! Így az egész gép **1 tekercs (~650 g) PETG-ből** kijön!
 
 Másold fel egy **üres vagy tiszta pendrive-ra** a repó `cad/exports/` mappájából az alábbi fájlokat:
 
-### 3D Nyomtatáshoz (Craftbot FLOW IDEX & Craftbot FLOW XL — CraftWare programba):
-- `01_base_frame.3mf` *(Alapváz)*
-- `02_tilt_cradle.3mf` *(Billentő bölcső)*
-- `03_loadcell_spider.3mf` *(3-ágú mérőcella-tartó csillag)*
-- `04_turntable_platter.3mf` *(Forgóasztal korong)*
-- `06a_z_rail_tower.3mf` *(Magas Z-sín torony — ezt a **FLOW XL**-re visszük!)*
-- `06b_mag_carriage.3mf` *(Magnetométer kocsi)*
-- `07_led_ring_and_phone_mount.3mf` *(LED-gyűrű + telefontartó kar)*
+### Lézervágáshoz (Rainbow RBL4060 — 80W CO2 — összesen ~5 perc!):
+- `01a_base_deck_laser_r12.dxf` *(vagy `.svg` — **330 × 236 mm** alaplap, **5 mm-es rétegelt lemezből**!)*
+- `05_slip_insert_laser_r12.dxf` *(vagy `.svg` — **Ø150 mm** csúszólap, **3 mm-es akrilból**, 3 db!)*
+
+### 3D Nyomtatáshoz (Craftbot FLOW IDEX / XL — minden darab bőven 8 óra ALATT!):
+- `01b_trunnion_post.3mf` *(**2 db-ot nyomtass belőle!** — billentő csapágytorony, ~1.2 óra/db)*
+- `01c_tilt_motor_bracket.3mf` *(billentő NEMA17 motortartó, ~1.5 óra)*
+- `01d_electronics_tray.3mf` *(ESP32-S3 + TMC2209 doboz, ~1.8 óra)*
+- `02_tilt_cradle.3mf` *(billentő bölcső, ~5.5 óra)*
+- `03_loadcell_spider.3mf` *(3-ágú mérőcella-tartó csillag, ~2.8 óra)*
+- `04_turntable_platter.3mf` *(forgóasztal korong, ~4.5 óra)*
+- `06a_z_base_block.3mf` *(Z-sín alsó motor- és rúdtartó, ~2.2 óra)*
+- `06c_z_top_cap.3mf` *(Z-sín felső csapágy- és rúdtartó sapka, ~1.5 óra)*
+- `06b_mag_carriage.3mf` *(magnetométer kocsi, ~1.5 óra)*
+- `07_led_ring_and_phone_mount.3mf` *(LED-gyűrű + telefontartó kar, ~3.8 óra)*
 
 *(Tipp: ha a CraftWare valamiért nem szereti a `.3mf`-et, ugyanezek a fájlok `.stl` formátumban is ott vannak ugyanabban a mappában — az `.stl` 100%-ban ugyanaz a 3D modell!)*
 
-### Lézervágáshoz (Rainbow RBL4060 vagy Makeblock Laserbox):
-- `05_slip_insert_laser_r12.dxf` *(Rainbow RBL4060-hoz — ez az ajánlott!)*
-- `05_slip_insert_laser.svg` *(Makeblock Laserboxhoz vagy ha a Rainbow inkább SVG-t kér)*
-
 ---
 
-## 1. RÉSZ — 3D Nyomtatás a FabLabban (Craftbot FLOW IDEX & FLOW XL)
+## 1. RÉSZ — 3D Nyomtatás a Mobilis FabLabban (4 rövid, 8 órán belüli kör!)
 
-### Melyik gépre melyik alkatrész megy?
-A FabLabban kétféle nagy FDM nyomtató van. Így oszd szét őket, hogy gyorsan végezz és minden egyben beférjen:
+Így tudod a legokosabban beadni a Mobilis FabLab „max. 8 órás” szabálya szerint (minden tálca **4–6 óra** alatt lefut egyetlen **Craftbot FLOW IDEX**-en!):
 
-| Fájl | Melyik gép? | Méret (mm) | Hogyan feküdjön az asztalon? | Kell alátámasztás (Support)? |
-| :--- | :--- | :---: | :--- | :--- |
-| `01_base_frame.3mf` | **Craftbot FLOW IDEX** | `330 × 236 × 70` | **Lapjával lefelé** (a nagy sima alja érjen az asztalhoz) | **Nem kell** *(vagy csak „Touching buildplate” a kerek csapágylyukaknál)* |
-| `02_tilt_cradle.3mf` | **Craftbot FLOW IDEX** | `176 × 166 × 32` | **Lapjával lefelé** (a két fül felfelé nézzen) | **Nem kell** |
-| `03_loadcell_spider.3mf` | **Craftbot FLOW IDEX** | `140 × 162 × 18` | **Lapjával lefelé** (a 3 ág feküdjön az asztalon) | **Nem kell** |
-| `04_turntable_platter.3mf` | **Craftbot FLOW IDEX** | `162 × 162 × 12` | **Lapjával lefelé** (a süllyesztett tálca-oldal nézzen **felfelé**!) | **Nem kell** |
-| `06a_z_rail_tower.3mf` | **Craftbot FLOW XL** *(500 mm magas!)* | `66 × 80 × 220` | **Állítva** (a nagy talpával az asztalon — egyben kinyomtatja!) | **Igen** (a felső kalap alá — `Touching buildplate`) |
-| `06b_mag_carriage.3mf` | **Craftbot FLOW IDEX** *(vagy Formlabs 3B+)* | `71 × 58 × 26` | **Lapjával lefelé** (a 3 nagy kerek lyuk függőlegesen álljon!) | **Igen** (a kinyúló kar alá — IDEX-en **PVA oldható támasz** a legszebb!) |
-| `07_led_ring_and_phone_mount.3mf` | **Craftbot FLOW IDEX** | `190 × 246 × 16` | **FORDÍTSD FEJJEL LEFELÉ (180° X-forgatás)!** Így a sima teteje fekszik az asztalon! | **Nem kell** (ha fejjel lefelé fordítottad!) |
+| Kör / Tálca | Fájlok a tálcán | Össz. idő | Hogyan feküdjenek az asztalon? | Kell Support? |
+| :---: | :--- | :---: | :--- | :--- |
+| **1. kör** | `01b_trunnion_post.3mf` (**2×**) + `01c_tilt_motor_bracket.3mf` + `01d_electronics_tray.3mf` | **~5.5 óra** | Mindegyik **lapjával lefelé** (a nagy talpukon) | **Nem kell** |
+| **2. kör** | `02_tilt_cradle.3mf` | **~5.5 óra** | **Lapjával lefelé** (a két fül felfelé nézzen) | **Nem kell** |
+| **3. kör** | `03_loadcell_spider.3mf` + `06a_z_base_block.3mf` + `06c_z_top_cap.3mf` | **~6.5 óra** | Mindegyik **lapjával lefelé** | **Nem kell** |
+| **4. kör** | `04_turntable_platter.3mf` + `06b_mag_carriage.3mf` | **~6.0 óra** | `04_turntable_platter`: süllyesztett tálca **felfelé**; `06b_mag_carriage`: 3 nagy lyuk függőlegesen | Csak `06b_mag_carriage` kinyúló karja alá (PVA/sima) |
+| **5. kör** | `07_led_ring_and_phone_mount.3mf` | **~3.8 óra** | **FORDÍTSD FEJJEL LEFELÉ (180° X-forgatás)!** Így a sima teteje fekszik az asztalon! | **Nem kell** (ha fejjel lefelé fordítottad!) |
 
 ### Mit jelentenek a CraftWare beállítások? (Pontosan ezeket írd be!)
 Amikor megnyitod a **CraftWare** programot a FabLab gépén, válaszd ki a nyomtatót (**Craftbot FLOW IDEX** vagy **FLOW XL**), az anyagot (**PETG** ajánlott, mert bírja a motorok melegét; ha nincs PETG, jó a **PLA** is, csak a motorok `Vref` áramát tartsd alacsonyan!), és ellenőrizd ezeket a számokat:
@@ -58,19 +60,19 @@ Amikor megnyitod a **CraftWare** programot a FabLab gépén, válaszd ki a nyomt
 
 ---
 
-## 2. RÉSZ — Lézervágás a FabLabban (Rainbow RBL4060 — 80W CO2)
+## 2. RÉSZ — Lézervágás a Mobilis FabLabban (Rainbow RBL4060 — 80W CO2, ~5 perc!)
 
-A forgóasztalra kerülő **cserélhető csúszólapokat** (`Ø150 mm`) sokkal gyorsabb (kb. 1 perc!) és tökéletesen tükörsima **lézervágóval** kivágni `3 mm`-es akrilból, mint 3D nyomtatni.
+Két dolgot vágunk ki lézerrel, mindkettőnél **1. KÉK réteg (`CUT_INNER`) először**, **2. PIROS réteg (`CUT_OUTER`) másodszor**:
 
-### Lépésről-lépésre a Rainbow RBL4060 lézervágón:
-1. Kérj a FabLabban **3 mm vastag akril (plexi) lapot** (min. `170 × 170 mm`, de ha mind a 3 csúszólap alapját kivágod egyszerre, akkor `500 × 170 mm`).
-2. Nyisd meg a `05_slip_insert_laser_r12.dxf` fájlt a lézervágó programjában (ha a Makeblock Laserboxot használod, akkor a `05_slip_insert_laser.svg`-t).
-3. **KRITIKUS MÉRET-ELLENŐRZÉS:** Mielőtt vágnál, nézd meg a programban a nagy kör méretét! Pontosan **`150.0 × 150.0 mm`** kell legyen! *(Ha `3810 mm`-t vagy `5.9 mm`-t ír, akkor a program inch-ben olvasta be — állítsd át milliméterre!)*
-4. **Vágási sorrend (Nagyon fontos!):**
-   - **1. KÉK réteg (`CUT_INNER`) — vágja ki ELŐSZÖR!** (Ez a középső 2 mm-es jelölőlyuk és a szélső kis ujj-bevágás.)
-   - **2. PIROS réteg (`CUT_OUTER`) — vágja ki MÁSODSZOR!** (Ez a külső `Ø150 mm`-es kör. Ha ezt vágná először, a korong elmozdulhatna, és ferde lenne a belső lyuk!)
-5. Állítsd be a géphez megadott **`3 mm akril vágás`** teljesítmény/sebesség profilt (kérd a FabLab kezelő segítségét az első vágásnál!), indítsd el az elszívót, csukd le a fedelet, és vágj ki **3 db** korongot!
-6. Vágás után várj 10 másodpercet (hogy az elszívó kiszívja a füstöt), vedd ki a korongokat, és **húzd le róluk a védőfóliát**.
+### A) Az alaplap kivágása (`01a_base_deck_laser_r12.dxf` — 2 perc!)
+1. Kérj a FabLabban **5 mm vastag rétegelt lemezt** (min. `350 × 260 mm` — ez kifejezetten ajánlott anyag a Rainbow RBL4060-on!).
+2. Nyisd meg a `01a_base_deck_laser_r12.dxf` (vagy `.svg`) fájlt, és ellenőrizd a külső téglalap méretét: pontosan **`330.0 × 236.0 mm`** legyen!
+3. Vágási sorrend: **1. KÉK (összes csavarlyuk)** → **2. PIROS (külső téglalap)**.
+
+### B) A 3 cserélhető csúszólap kivágása (`05_slip_insert_laser_r12.dxf` — 3 perc!)
+1. Kérj **3 mm vastag akril (plexi) lapot** (min. `170 × 170 mm`, 3 koronghoz `500 × 170 mm`).
+2. Nyisd meg a `05_slip_insert_laser_r12.dxf` (vagy `.svg`) fájlt, és ellenőrizd: a nagy kör pontosan **`150.0 × 150.0 mm`** legyen!
+3. Vágási sorrend: **1. KÉK (`CUT_INNER` — középső jelölőlyuk + ujj-bevágás)** → **2. PIROS (`CUT_OUTER` — `Ø150 mm` kör)**. Vágj ki **3 db**-ot, majd húzd le a védőfóliát!
 
 ### A 3 cserélhető csúszólap elkészítése:
 - **1. korong (Akril):** Kész is! Töröld le alkoholos kendővel, hogy tiszta, tükörsima legyen.
