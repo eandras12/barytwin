@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-import { Gauge, Pause, Play, RotateCcw, TrendingUp } from 'lucide-react';
+import { Activity, Gauge, Pause, Play, RotateCcw, TrendingUp } from 'lucide-react';
 import type { DigitalTwinResult, SurfaceType } from '../types/twin';
 import { backendToThree } from '../utils/coords';
 
@@ -220,6 +220,27 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
       rampBodyRef.current = rampBody;
       rampColliderRef.current = rampCollider;
 
+      // Compute measured off-center 3D CoM relative to box center in Y-up coordinates
+      let comOffsetX = 0;
+      let comOffsetY = 0;
+      let comOffsetZ = 0;
+      if (twin) {
+        const [cx, cy, cz] = backendToThree(twin.physics_com.com_m);
+        const clamp = (v: number, limit: number) =>
+          Number.isFinite(v) ? Math.max(-limit, Math.min(limit, v)) : 0;
+        comOffsetX = clamp(cx, boxHalfX * 0.9);
+        comOffsetY = clamp(cy - boxHalfY, boxHalfY * 0.9);
+        comOffsetZ = clamp(cz, boxHalfZ * 0.9);
+      }
+
+      const safeMass = Math.max(0.01, Number.isFinite(massKg) ? massKg : 0.245);
+      const lx = boxHalfX * 2;
+      const ly = boxHalfY * 2;
+      const lz = boxHalfZ * 2;
+      const ix = Math.max(1e-6, (safeMass / 12) * (ly * ly + lz * lz));
+      const iy = Math.max(1e-6, (safeMass / 12) * (lx * lx + lz * lz));
+      const iz = Math.max(1e-6, (safeMass / 12) * (lx * lx + ly * ly));
+
       const objBody = world.createRigidBody(
         RAPIER.RigidBodyDesc.dynamic()
           .setTranslation(initPose.x, initPose.y, initPose.z)
@@ -229,12 +250,23 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
       );
       const objCollider = world.createCollider(
         RAPIER.ColliderDesc.cuboid(boxHalfX, boxHalfY, boxHalfZ)
-          .setMass(massKg)
+          .setDensity(0.0)
           .setFriction(friction.mu_s)
           .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
           .setRestitution(0.0),
         objBody
       );
+      try {
+        objBody.setAdditionalMassProperties(
+          safeMass,
+          { x: comOffsetX, y: comOffsetY, z: comOffsetZ },
+          { x: ix, y: iy, z: iz },
+          { x: 0, y: 0, z: 0, w: 1 },
+          true
+        );
+      } catch {
+        objCollider.setMass(safeMass);
+      }
       objBodyRef.current = objBody;
       objColliderRef.current = objCollider;
 
@@ -299,15 +331,12 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
       objMesh.quaternion.set(initPose.q.x, initPose.q.y, initPose.q.z, initPose.q.w);
       objMeshRef.current = objMesh;
 
-      // CoM dot positioned at the measured 3D CoM offset relative to box center
+      // CoM dot positioned at the exact same measured 3D CoM offset as Rapier mass properties
       const comDot = new THREE.Mesh(
         new THREE.SphereGeometry(0.005, 16, 16),
         new THREE.MeshBasicMaterial({ color: '#f59e0b' })
       );
-      if (twin) {
-        const [cx, cy, cz] = backendToThree(twin.physics_com.com_m);
-        comDot.position.set(cx, cy - boxHalfY, cz);
-      }
+      comDot.position.set(comOffsetX, comOffsetY, comOffsetZ);
       objMesh.add(comDot);
       activeScene.add(objMesh);
 
@@ -517,6 +546,52 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
 
   const criticalPct = Math.min(100, (criticalAngleDeg / 40) * 100);
 
+  // Build Measured (120 fps) vs. Calibrated MuJoCo Sim2Real dual-line SVG data
+  const sim2realChart = useMemo(() => {
+    const s2r = twin?.sim2real;
+    if (!s2r) return null;
+    const measured = s2r.measured_curve ?? [];
+    const simulated = s2r.simulated_curve ?? [];
+    const allPts = [...measured, ...simulated];
+    const maxT = Math.max(
+      0.5,
+      ...allPts.map((p) => (Number.isFinite(p.t_s) ? p.t_s : 0))
+    );
+    const maxD = Math.max(
+      10,
+      ...allPts.map((p) => (Number.isFinite(p.displacement_mm) ? p.displacement_mm : 0))
+    );
+
+    const toXY = (t: number, d: number) => ({
+      x: 42 + (Math.max(0, t) / maxT) * 500,
+      y: 112 - (Math.max(0, d) / maxD) * 92,
+    });
+
+    const buildPath = (pts: typeof measured) =>
+      pts.length >= 2
+        ? pts
+            .map((p, idx) => {
+              const { x, y } = toXY(p.t_s, p.displacement_mm);
+              return `${idx === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+            })
+            .join(' ')
+        : '';
+
+    const stride = Math.max(1, Math.floor(measured.length / 22));
+    const measuredDots = measured
+      .filter((_, idx) => idx % stride === 0 || idx === measured.length - 1)
+      .map((p) => toXY(p.t_s, p.displacement_mm));
+
+    return {
+      data: s2r,
+      maxT,
+      maxD,
+      measuredPath: buildPath(measured),
+      simulatedPath: buildPath(simulated),
+      measuredDots,
+    };
+  }, [twin?.sim2real]);
+
   return (
     <section className="flex flex-col gap-3 rounded-xl border border-surface-700/80 bg-surface-900/90 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -705,6 +780,125 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
           </div>
         </div>
       </div>
+
+      {/* Measured (120 fps) vs. Calibrated MuJoCo Sim2Real Comparison Panel */}
+      {sim2realChart && (
+        <div className="flex flex-col gap-2.5 rounded-lg border border-surface-700/80 bg-surface-950/75 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Activity className="h-3.5 w-3.5 text-emerald-400" />
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-200">
+                Sim2Real Calibration — Measured 120 fps vs. MuJoCo
+              </span>
+              {selectedSurface !== sim2realChart.data.surface && (
+                <span className="rounded bg-surface-850 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                  surface: {sim2realChart.data.surface}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+              <span className="rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-emerald-300">
+                MuJoCo v{sim2realChart.data.mujoco_version}
+              </span>
+              <span className="rounded border border-cyan-500/40 bg-cyan-500/10 px-2 py-0.5 text-cyan-200">
+                Sim2Real RMSE: {sim2realChart.data.rmse_mm.toFixed(2)} mm
+              </span>
+              <span className="rounded border border-violet-500/40 bg-violet-500/10 px-2 py-0.5 text-violet-200">
+                Calibrated μk: {sim2realChart.data.mu_k_calibrated.toFixed(3)}
+              </span>
+              <span className="rounded border border-surface-700 bg-surface-850 px-2 py-0.5 text-slate-300">
+                Test θ: {sim2realChart.data.test_angle_deg.toFixed(1)}°
+              </span>
+              {!sim2realChart.data.slipped && (
+                <span className="rounded border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-amber-200">
+                  NO SLIP (θ_crit &gt; 40°)
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="w-full overflow-hidden">
+            <svg viewBox="0 0 560 132" className="h-28 w-full sm:h-32" role="img" aria-label="Measured vs MuJoCo Sim2Real slide displacement chart">
+              {/* Horizontal grid lines */}
+              <line x1="42" y1="20" x2="542" y2="20" stroke="#1e293b" strokeDasharray="3 3" />
+              <line x1="42" y1="66" x2="542" y2="66" stroke="#1e293b" strokeDasharray="3 3" />
+              <line x1="42" y1="112" x2="542" y2="112" stroke="#334155" />
+              <line x1="42" y1="16" x2="42" y2="112" stroke="#334155" />
+
+              {/* Y-axis labels */}
+              <text x="38" y="23" textAnchor="end" fill="#64748b" fontSize="9" fontFamily="monospace">
+                {sim2realChart.maxD.toFixed(0)}mm
+              </text>
+              <text x="38" y="69" textAnchor="end" fill="#64748b" fontSize="9" fontFamily="monospace">
+                {(sim2realChart.maxD / 2).toFixed(0)}
+              </text>
+              <text x="38" y="115" textAnchor="end" fill="#64748b" fontSize="9" fontFamily="monospace">
+                0
+              </text>
+
+              {/* X-axis labels */}
+              <text x="42" y="126" fill="#64748b" fontSize="9" fontFamily="monospace">
+                0.0s
+              </text>
+              <text x="292" y="126" textAnchor="middle" fill="#64748b" fontSize="9" fontFamily="monospace">
+                {(sim2realChart.maxT / 2).toFixed(2)}s
+              </text>
+              <text x="542" y="126" textAnchor="end" fill="#64748b" fontSize="9" fontFamily="monospace">
+                {sim2realChart.maxT.toFixed(2)}s
+              </text>
+
+              {/* Calibrated MuJoCo curve (emerald solid) */}
+              {sim2realChart.simulatedPath && (
+                <path
+                  d={sim2realChart.simulatedPath}
+                  fill="none"
+                  stroke="#10b981"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              )}
+
+              {/* Measured 120 fps curve (cyan dashed + sample dots) */}
+              {sim2realChart.measuredPath && (
+                <path
+                  d={sim2realChart.measuredPath}
+                  fill="none"
+                  stroke="#22d3ee"
+                  strokeWidth="1.6"
+                  strokeDasharray="4 3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              )}
+              {sim2realChart.measuredDots.map((pt, i) => (
+                <circle
+                  key={i}
+                  cx={pt.x.toFixed(1)}
+                  cy={pt.y.toFixed(1)}
+                  r="2.1"
+                  fill="#22d3ee"
+                  opacity="0.85"
+                />
+              ))}
+            </svg>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-slate-400">
+            <div className="flex items-center gap-4">
+              <span className="inline-flex items-center gap-1.5 text-cyan-300">
+                <span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-cyan-400" />
+                Measured 120 fps (μk est {sim2realChart.data.mu_k_measured_est.toFixed(3)})
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-emerald-300">
+                <span className="inline-block h-0.5 w-4 bg-emerald-400" />
+                MuJoCo Calibrated (μk {sim2realChart.data.mu_k_calibrated.toFixed(3)})
+              </span>
+            </div>
+            <span>Rapier CoM: off-center inertia active</span>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

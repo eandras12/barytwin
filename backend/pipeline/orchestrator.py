@@ -21,6 +21,8 @@ from backend.models import (
 from backend.pipeline.grasp_synthesis import synthesize_grasps
 from backend.pipeline.magnetic_xray import localize_magnetic_dipole
 from backend.pipeline.physics_com import compute_physics_com
+from backend.pipeline.sim2real_cal import calibrate_sim2real_mujoco
+from backend.pipeline.vision_mesh import SyntheticWatertightAdapter, run_coacd_decomposition
 
 TelemetryCallback = Callable[[TelemetryFrame], Awaitable[None]]
 
@@ -67,15 +69,36 @@ async def run_mock_scan(
         step_delay_s,
     )
 
-    # Phase 2: Geometry Reconstruction (synthetic watertight mesh in VS1)
-    geometry = hw.get_geometry()
+    # Phase 2: Geometry Reconstruction + CoACD Convex Decomposition
+    mesh_adapter = SyntheticWatertightAdapter()
+    geometry = await asyncio.to_thread(mesh_adapter.reconstruct, geometry=hw.get_geometry())
     await _emit(
         telemetry_callback,
         TelemetryFrame(
             phase="geometry_scan",
-            progress=0.22,
+            progress=0.18,
             tilt_deg=0.0,
             rotation_deg=180.0,
+            z_mm=0.0,
+            load_cells_g=[round(profile.mass_kg * 1000.0 / 3.0, 2)] * 3,
+            mag_uT=[21.4, -4.8, -43.2],
+            timestamp=time.time(),
+        ),
+        step_delay_s,
+    )
+
+    coacd_collision = await asyncio.to_thread(
+        run_coacd_decomposition,
+        geometry=geometry,
+        adapter_used=mesh_adapter.name,
+    )
+    await _emit(
+        telemetry_callback,
+        TelemetryFrame(
+            phase="coacd_decomposition",
+            progress=0.26,
+            tilt_deg=0.0,
+            rotation_deg=360.0,
             z_mm=0.0,
             load_cells_g=[round(profile.mass_kg * 1000.0 / 3.0, 2)] * 3,
             mag_uT=[21.4, -4.8, -43.2],
@@ -117,11 +140,38 @@ async def run_mock_scan(
         telemetry_callback,
         TelemetryFrame(
             phase="flip_and_stitch",
-            progress=0.58,
+            progress=0.54,
             tilt_deg=0.0,
             rotation_deg=0.0,
             z_mm=0.0,
             load_cells_g=_forces_to_grams(flipped_measurements[0].forces_N),
+            mag_uT=[21.4, -4.8, -43.2],
+            timestamp=time.time(),
+        ),
+        step_delay_s,
+    )
+
+    # Phase 4b: MuJoCo Closed-Loop Sim2Real Friction Calibration
+    test_angle_deg, slipped, raw_slide_curve = hw.measure_incline_slide_curve(surface=surface)
+    sim2real = await asyncio.to_thread(
+        calibrate_sim2real_mujoco,
+        mass_kg=physics_com.mass_kg,
+        dimensions_m=geometry.dimensions_m,
+        surface=surface,
+        test_angle_deg=test_angle_deg,
+        slipped=slipped,
+        measured_curve=raw_slide_curve,
+        mu_k_initial=physics_com.active_friction.mu_k,
+    )
+    await _emit(
+        telemetry_callback,
+        TelemetryFrame(
+            phase="sim2real_calibration",
+            progress=0.62,
+            tilt_deg=test_angle_deg,
+            rotation_deg=0.0,
+            z_mm=0.0,
+            load_cells_g=_forces_to_grams(upright_measurements[0].forces_N),
             mag_uT=[21.4, -4.8, -43.2],
             timestamp=time.time(),
         ),
@@ -193,4 +243,6 @@ async def run_mock_scan(
         physics_com=physics_com,
         magnetic_xray=magnetic_xray,
         grasp_synthesis=grasp_synthesis,
+        coacd_collision=coacd_collision,
+        sim2real=sim2real,
     )

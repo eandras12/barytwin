@@ -83,6 +83,22 @@ PROFILES: Dict[ProfileId, ObjectProfile] = {
             "fabric": (0.24, 0.19),
         },
     ),
+    "l_bracket": ObjectProfile(
+        id="l_bracket",
+        name="CNC L-Bracket (Concave + Hidden Steel Dowel)",
+        description="90x60x72 mm non-convex CNC L-bracket containing an off-center hidden steel dowel.",
+        kind="mesh",
+        dimensions_m=(0.090, 0.060, 0.072),
+        mass_kg=0.310,
+        true_com_m=(-0.014, 0.002, 0.027),
+        true_dipole_pos_m=(-0.031, 0.004, 0.048),
+        true_dipole_moment_Am2=(0.003, 0.002, 0.016),
+        friction={
+            "acrylic": (0.24, 0.19),
+            "silicone": (0.68, 0.57),
+            "fabric": (0.42, 0.35),
+        },
+    ),
 }
 
 
@@ -289,10 +305,71 @@ def _build_gaming_mouse_mesh(dimensions_m: Tuple[float, float, float]) -> Geomet
     )
 
 
+def _build_l_bracket_mesh(dimensions_m: Tuple[float, float, float]) -> GeometryData:
+    """Build a watertight, non-convex L-shaped CNC bracket mesh resting on z = 0.
+
+    Profile in the X-Z plane extruded along Y in [-ly/2, +ly/2]:
+    - Horizontal base: x in [-lx/2, +lx/2], z in [0, base_h]  (base_h = 0.018 m)
+    - Vertical flange: x in [-lx/2, -lx/2 + flange_w], z in [0, lz] (flange_w = 0.022 m)
+    Produces 12 vertices, 20 outward-oriented CCW triangles (Euler V - E + F = 2).
+    """
+    lx, ly, lz = dimensions_m
+    hx, hy = lx / 2.0, ly / 2.0
+    base_h = min(0.018, lz * 0.25)
+    flange_w = min(0.022, lx * 0.25)
+
+    # 6-vertex L-polygon in (X, Z), CCW when viewed from -Y
+    profile_xz = [
+        (-hx, 0.0),               # 0: bottom-left
+        (hx, 0.0),                # 1: bottom-right
+        (hx, base_h),             # 2: base top-right
+        (-hx + flange_w, base_h), # 3: inner concave corner
+        (-hx + flange_w, lz),     # 4: flange top-right
+        (-hx, lz),                # 5: flange top-left
+    ]
+
+    vertices: List[List[float]] = []
+    # Front face at y = -hy (indices 0..5)
+    for x, z in profile_xz:
+        vertices.append([round(x, 6), round(-hy, 6), round(z, 6)])
+    # Back face at y = +hy (indices 6..11)
+    for x, z in profile_xz:
+        vertices.append([round(x, 6), round(hy, 6), round(z, 6)])
+
+    faces: List[List[int]] = [
+        # Front cap (y = -hy, outward normal -Y)
+        [0, 1, 2],
+        [0, 2, 3],
+        [0, 3, 4],
+        [0, 4, 5],
+        # Back cap (y = +hy, outward normal +Y)
+        [6, 8, 7],
+        [6, 9, 8],
+        [6, 10, 9],
+        [6, 11, 10],
+    ]
+
+    # 6 perimeter side quads connecting front (i) to back (i + 6)
+    n_poly = len(profile_xz)
+    for i in range(n_poly):
+        i_next = (i + 1) % n_poly
+        faces.append([i, i + n_poly, i_next + n_poly])
+        faces.append([i, i_next + n_poly, i_next])
+
+    return GeometryData(
+        kind="mesh",
+        dimensions_m=[round(lx, 6), round(ly, 6), round(lz, 6)],
+        vertices=vertices,
+        faces=faces,
+    )
+
+
 def build_profile_geometry(profile: ObjectProfile) -> GeometryData:
     """Return deterministic watertight triangular mesh for the profile."""
     if profile.kind == "box":
         return _build_box_mesh(profile.dimensions_m)
+    if profile.id == "l_bracket":
+        return _build_l_bracket_mesh(profile.dimensions_m)
     return _build_gaming_mouse_mesh(profile.dimensions_m)
 
 
@@ -486,3 +563,47 @@ class MockHardware:
                     )
                 )
         return samples
+
+    def measure_incline_slide_curve(
+        self,
+        surface: SurfaceType,
+        duration_s: float = 0.65,
+        fps: int = 120,
+    ) -> Tuple[float, bool, List[Tuple[float, float]]]:
+        """Simulate a 120 fps noisy incline-plane slide displacement curve s(t).
+
+        Returns:
+            (test_angle_deg, slipped, curve_points)
+            where curve_points is a list of (t_s, displacement_mm) tuples.
+        """
+        mu_s, mu_k = self.profile.friction[surface]
+        critical_angle_deg = math.degrees(math.atan(mu_s))
+        n_frames = max(2, int(round(duration_s * fps)) + 1)
+        times = np.linspace(0.0, duration_s, n_frames)
+
+        if critical_angle_deg >= 40.0:
+            zero_curve = [(round(float(t), 5), 0.0) for t in times]
+            return 40.0, False, zero_curve
+
+        # Choose a test angle safely above atan(mu_s) while respecting the 40 deg tilt ceiling
+        test_angle_deg = min(39.5, round(critical_angle_deg + 8.0, 2))
+        if test_angle_deg <= critical_angle_deg + 0.25:
+            zero_curve = [(round(float(t), 5), 0.0) for t in times]
+            return test_angle_deg, False, zero_curve
+
+        theta = math.radians(test_angle_deg)
+        accel_m_s2 = GRAVITY_M_S2 * (math.sin(theta) - mu_k * math.cos(theta))
+        if accel_m_s2 <= 1e-6:
+            zero_curve = [(round(float(t), 5), 0.0) for t in times]
+            return test_angle_deg, False, zero_curve
+
+        s_ideal_mm = 0.5 * accel_m_s2 * (times**2) * 1000.0
+        noise_mm = self.rng.normal(0.0, 0.4, size=n_frames)
+        noise_mm[0] = 0.0
+        s_noisy_mm = np.maximum(0.0, s_ideal_mm + noise_mm)
+
+        curve_points = [
+            (round(float(t), 5), round(float(s), 3))
+            for t, s in zip(times, s_noisy_mm)
+        ]
+        return test_angle_deg, True, curve_points

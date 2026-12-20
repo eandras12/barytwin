@@ -19,6 +19,7 @@ export default function App() {
     error,
     startScan,
     refreshLatest,
+    getExportUrl,
   } = useTwinBackend();
 
   const [selectedProfile, setSelectedProfile] = useState<string>('trick_cube');
@@ -28,6 +29,7 @@ export default function App() {
     com: true,
     magnetic: true,
     grasp: true,
+    coacd: false,
   });
 
   // Sync selectors when a twin result arrives from backend
@@ -143,6 +145,7 @@ export default function App() {
                 isScanning={isScanning}
                 telemetry={telemetry}
                 twin={twin}
+                getExportUrl={getExportUrl}
               />
             </div>
           </div>

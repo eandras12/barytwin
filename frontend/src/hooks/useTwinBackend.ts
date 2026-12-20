@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   DigitalTwinResult,
+  ExportFormat,
   HealthResponse,
   ProfileInfo,
   SurfaceType,
@@ -18,6 +19,7 @@ const WS_URL =
 export type WsStatus = 'connecting' | 'connected' | 'disconnected';
 
 export interface UseTwinBackendReturn {
+  apiBaseUrl: string;
   health: HealthResponse | null;
   profiles: ProfileInfo[];
   twin: DigitalTwinResult | null;
@@ -28,11 +30,13 @@ export interface UseTwinBackendReturn {
   error: string | null;
   startScan: (profileId: string, surface: SurfaceType, seed?: number) => Promise<void>;
   refreshLatest: () => Promise<void>;
+  getExportUrl: (fmt: ExportFormat) => string;
 }
 
 const DEFAULT_PROFILES: ProfileInfo[] = [
   { id: 'trick_cube', name: 'Trick Cube (Hidden Steel Bolt)' },
   { id: 'gaming_mouse', name: 'Gaming Mouse (Asymmetric CoM + Magnet)' },
+  { id: 'l_bracket', name: 'CNC L-Bracket (Concave + Steel Dowel)' },
 ];
 
 export function useTwinBackend(): UseTwinBackendReturn {
@@ -265,7 +269,13 @@ export function useTwinBackend(): UseTwinBackendReturn {
     []
   );
 
+  const getExportUrl = useCallback(
+    (fmt: ExportFormat) => `${API_BASE_URL}/api/twin/export/${fmt}`,
+    []
+  );
+
   return {
+    apiBaseUrl: API_BASE_URL,
     health,
     profiles,
     twin,
@@ -276,5 +286,6 @@ export function useTwinBackend(): UseTwinBackendReturn {
     error,
     startScan,
     refreshLatest,
+    getExportUrl,
   };
 }

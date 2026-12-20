@@ -195,7 +195,7 @@ def test_ac6_fastapi_rest_and_websocket() -> None:
     assert r_profiles.status_code == 200
     profiles = r_profiles.json()
     ids = {p["id"] for p in profiles}
-    assert ids == {"trick_cube", "gaming_mouse"}
+    assert {"trick_cube", "gaming_mouse"}.issubset(ids)
 
     # GET /api/twin/latest (auto-generates trick_cube + acrylic if empty)
     r_latest = client.get("/api/twin/latest")

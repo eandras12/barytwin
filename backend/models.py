@@ -10,7 +10,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
-ProfileId = Literal["trick_cube", "gaming_mouse"]
+ProfileId = Literal["trick_cube", "gaming_mouse", "l_bracket"]
 SurfaceType = Literal["acrylic", "silicone", "fabric"]
 
 
@@ -109,6 +109,39 @@ class GraspSynthesisResult(BaseModel):
     best_grasp: Optional[GraspCandidate] = None
 
 
+class CoacdHull(BaseModel):
+    index: int
+    vertices: list[list[float]]
+    faces: list[list[int]]
+    volume_cm3: float
+
+
+class CoacdCollisionData(BaseModel):
+    adapter_used: str
+    hull_count: int
+    total_volume_cm3: float
+    concave_input: bool
+    hulls: list[CoacdHull]
+
+
+class Sim2RealCurvePoint(BaseModel):
+    t_s: float
+    displacement_mm: float
+
+
+class Sim2RealCalibrationData(BaseModel):
+    engine: Literal["mujoco"] = "mujoco"
+    mujoco_version: str
+    surface: SurfaceType
+    test_angle_deg: float
+    slipped: bool
+    mu_k_measured_est: float
+    mu_k_calibrated: float
+    rmse_mm: float
+    measured_curve: list[Sim2RealCurvePoint]
+    simulated_curve: list[Sim2RealCurvePoint]
+
+
 class DigitalTwinResult(BaseModel):
     profile_id: ProfileId
     name: str
@@ -118,6 +151,8 @@ class DigitalTwinResult(BaseModel):
     physics_com: PhysicsComResult
     magnetic_xray: MagneticXrayResult
     grasp_synthesis: GraspSynthesisResult
+    coacd_collision: CoacdCollisionData
+    sim2real: Sim2RealCalibrationData
 
 
 class TelemetryFrame(BaseModel):

@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from typing import Any, Dict, List, Optional, Set
+import re
+from typing import Any, Dict, List, Literal, Optional, Set
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 
@@ -19,6 +20,7 @@ from backend.models import (
     ScanRequest,
     TelemetryFrame,
 )
+from backend.pipeline.exporter import export_glb, export_hull_stl, export_mjcf, export_urdf
 from backend.pipeline.orchestrator import run_mock_scan
 
 
@@ -112,6 +114,35 @@ async def get_twin_latest() -> DigitalTwinResult:
                     step_delay_s=0.0,
                 )
     return _latest_twin
+
+
+@app.get("/api/twin/export/{fmt}")
+async def get_twin_export(fmt: Literal["urdf", "mjcf", "glb"]) -> Response:
+    twin = await get_twin_latest()
+    safe_pid = re.sub(r"[^a-zA-Z0-9_-]", "_", twin.profile_id)
+    filename = f"{safe_pid}.{fmt}"
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+
+    if fmt == "urdf":
+        xml_str = await asyncio.to_thread(export_urdf, twin)
+        return Response(content=xml_str, media_type="application/xml", headers=headers)
+    if fmt == "mjcf":
+        xml_str = await asyncio.to_thread(export_mjcf, twin)
+        return Response(content=xml_str, media_type="application/xml", headers=headers)
+    glb_bytes = await asyncio.to_thread(export_glb, twin)
+    return Response(content=glb_bytes, media_type="model/gltf-binary", headers=headers)
+
+
+@app.get("/api/twin/export/hull/{hull_index}.stl")
+async def get_twin_export_hull_stl(hull_index: int) -> Response:
+    twin = await get_twin_latest()
+    safe_pid = re.sub(r"[^a-zA-Z0-9_-]", "_", twin.profile_id)
+    try:
+        stl_bytes = await asyncio.to_thread(export_hull_stl, twin, hull_index)
+    except IndexError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    headers = {"Content-Disposition": f'attachment; filename="{safe_pid}_hull_{hull_index}.stl"'}
+    return Response(content=stl_bytes, media_type="model/stl", headers=headers)
 
 
 @app.websocket("/ws/telemetry")

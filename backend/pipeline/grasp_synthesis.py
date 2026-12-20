@@ -70,6 +70,42 @@ def _sample_surface_points(
     return np.array(points, dtype=float), np.array(normals, dtype=float)
 
 
+def _points_inside_mesh_winding(
+    points: np.ndarray,
+    vertices: np.ndarray,
+    faces: np.ndarray,
+) -> np.ndarray:
+    """Vectorized 3D solid-angle winding number test (Van Oosterom & Strackee 1983).
+
+    Returns boolean mask where True indicates point lies strictly inside a watertight
+    outward-oriented triangular mesh (zero external dependencies).
+    """
+    v0 = vertices[faces[:, 0]]  # (F, 3)
+    v1 = vertices[faces[:, 1]]
+    v2 = vertices[faces[:, 2]]
+    out = np.zeros(len(points), dtype=bool)
+    chunk_size = 512
+    for start in range(0, len(points), chunk_size):
+        q = points[start : start + chunk_size]  # (B, 3)
+        a = v0[None, :, :] - q[:, None, :]  # (B, F, 3)
+        b = v1[None, :, :] - q[:, None, :]
+        c = v2[None, :, :] - q[:, None, :]
+        la = np.linalg.norm(a, axis=2)
+        lb = np.linalg.norm(b, axis=2)
+        lc = np.linalg.norm(c, axis=2)
+        num = np.sum(a * np.cross(b, c), axis=2)
+        den = (
+            la * lb * lc
+            + np.sum(a * b, axis=2) * lc
+            + np.sum(b * c, axis=2) * la
+            + np.sum(c * a, axis=2) * lb
+        )
+        omega = 2.0 * np.arctan2(num, den)
+        winding = np.sum(omega, axis=1) / (4.0 * np.pi)
+        out[start : start + chunk_size] = winding > 0.5
+    return out
+
+
 def synthesize_grasps(
     geometry: GeometryData,
     com_m: Sequence[float],
@@ -153,6 +189,25 @@ def synthesize_grasps(
     widths = widths[fc_mask]
     cos_a1 = np.clip(cos_a1[fc_mask], -1.0, 1.0)
     cos_a2 = np.clip(cos_a2[fc_mask], -1.0, 1.0)
+
+    # Verify interior containment along p1 -> p2 so concave meshes (e.g. L-bracket)
+    # do not produce grasps whose connecting chord passes through empty air.
+    if len(p1) > 0:
+        fracs = np.array([0.15, 0.35, 0.50, 0.65, 0.85], dtype=float)
+        chord_pts = p1[:, None, :] + fracs[None, :, None] * (p2 - p1)[:, None, :]
+        inside = _points_inside_mesh_winding(
+            chord_pts.reshape(-1, 3), vertices, faces
+        ).reshape(len(p1), len(fracs))
+        solid_mask = np.all(inside, axis=1)
+        if np.any(solid_mask):
+            p1 = p1[solid_mask]
+            p2 = p2[solid_mask]
+            n1 = n1[solid_mask]
+            n2 = n2[solid_mask]
+            u = u[solid_mask]
+            widths = widths[solid_mask]
+            cos_a1 = cos_a1[solid_mask]
+            cos_a2 = cos_a2[solid_mask]
 
     # Perpendicular moment arm d_perp from CoM to the grasp axis
     v = com[None, :] - p1

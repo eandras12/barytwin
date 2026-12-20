@@ -92,6 +92,41 @@ export interface GraspSynthesisData {
   best_grasp: GraspCandidate | null;
 }
 
+export interface CoacdHull {
+  index: number;
+  vertices: Vec3[];
+  faces: TriFace[];
+  volume_cm3: number;
+}
+
+export interface CoacdCollisionData {
+  adapter_used: string;
+  hull_count: number;
+  total_volume_cm3: number;
+  concave_input: boolean;
+  hulls: CoacdHull[];
+}
+
+export interface Sim2RealCurvePoint {
+  t_s: number;
+  displacement_mm: number;
+}
+
+export interface Sim2RealCalibrationData {
+  engine: string;
+  mujoco_version: string;
+  surface: SurfaceType;
+  test_angle_deg: number;
+  slipped: boolean;
+  mu_k_measured_est: number;
+  mu_k_calibrated: number;
+  rmse_mm: number;
+  measured_curve: Sim2RealCurvePoint[];
+  simulated_curve: Sim2RealCurvePoint[];
+}
+
+export type ExportFormat = 'urdf' | 'mjcf' | 'glb';
+
 export interface DigitalTwinResult {
   profile_id: string;
   name: string;
@@ -101,6 +136,8 @@ export interface DigitalTwinResult {
   physics_com: PhysicsComData;
   magnetic_xray: MagneticXRayData;
   grasp_synthesis: GraspSynthesisData;
+  coacd_collision?: CoacdCollisionData;
+  sim2real?: Sim2RealCalibrationData;
 }
 
 export interface TelemetryFrame {
@@ -132,4 +169,5 @@ export interface LayerVisibility {
   com: boolean;
   magnetic: boolean;
   grasp: boolean;
+  coacd: boolean;
 }

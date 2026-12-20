@@ -42,6 +42,17 @@ function heatColor(t: number): THREE.Color {
   return c;
 }
 
+const COACD_HULL_PALETTE = [
+  '#a855f7', // purple
+  '#ec4899', // pink
+  '#8b5cf6', // violet
+  '#06b6d4', // cyan
+  '#f59e0b', // amber
+  '#10b981', // emerald
+  '#f97316', // orange
+  '#6366f1', // indigo
+];
+
 export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
@@ -50,6 +61,7 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
     com: THREE.Group;
     magnetic: THREE.Group;
     grasp: THREE.Group;
+    coacd: THREE.Group;
   } | null>(null);
   const meshSurfaceMatRef = useRef<THREE.MeshPhysicalMaterial | null>(null);
 
@@ -132,12 +144,14 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
     const comGroup = new THREE.Group();
     const magneticGroup = new THREE.Group();
     const graspGroup = new THREE.Group();
-    scene.add(meshGroup, comGroup, magneticGroup, graspGroup);
+    const coacdGroup = new THREE.Group();
+    scene.add(meshGroup, comGroup, magneticGroup, graspGroup, coacdGroup);
     groupsRef.current = {
       mesh: meshGroup,
       com: comGroup,
       magnetic: magneticGroup,
       grasp: graspGroup,
+      coacd: coacdGroup,
     };
 
     const resizeObserver = new ResizeObserver((entries) => {
@@ -170,6 +184,7 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
         disposeObjectTree(groupsRef.current.com);
         disposeObjectTree(groupsRef.current.magnetic);
         disposeObjectTree(groupsRef.current.grasp);
+        disposeObjectTree(groupsRef.current.coacd);
       }
       plateGeo.dispose();
       plateMat.dispose();
@@ -195,6 +210,7 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
     disposeObjectTree(groups.com);
     disposeObjectTree(groups.magnetic);
     disposeObjectTree(groups.grasp);
+    disposeObjectTree(groups.coacd);
     meshSurfaceMatRef.current = null;
 
     if (!twin) return;
@@ -452,6 +468,56 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
       groups.grasp.add(new THREE.Line(axisGeo, axisMat));
     }
 
+    // 5. CoACD CONVEX COLLISION DECOMPOSITION LAYER
+    const coacdHulls = twin.coacd_collision?.hulls ?? [];
+    for (let hIdx = 0; hIdx < coacdHulls.length; hIdx++) {
+      const hull = coacdHulls[hIdx];
+      if (!hull.vertices.length || !hull.faces.length) continue;
+
+      const hullPositions = new Float32Array(hull.vertices.length * 3);
+      for (let i = 0; i < hull.vertices.length; i++) {
+        const [tx, ty, tz] = backendToThree(hull.vertices[i]);
+        hullPositions[i * 3] = tx;
+        hullPositions[i * 3 + 1] = ty;
+        hullPositions[i * 3 + 2] = tz;
+      }
+
+      const hullIndices: number[] = [];
+      for (let i = 0; i < hull.faces.length; i++) {
+        hullIndices.push(hull.faces[i][0], hull.faces[i][1], hull.faces[i][2]);
+      }
+
+      const hullGeo = new THREE.BufferGeometry();
+      hullGeo.setAttribute('position', new THREE.BufferAttribute(hullPositions, 3));
+      hullGeo.setIndex(hullIndices);
+      hullGeo.computeVertexNormals();
+
+      const colorHex = COACD_HULL_PALETTE[(hull.index ?? hIdx) % COACD_HULL_PALETTE.length];
+      const hullMat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        emissive: colorHex,
+        emissiveIntensity: 0.22,
+        roughness: 0.35,
+        metalness: 0.15,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+        side: THREE.DoubleSide,
+      });
+      groups.coacd.add(new THREE.Mesh(hullGeo, hullMat));
+
+      const hullEdgesGeo = new THREE.EdgesGeometry(hullGeo, 15);
+      const hullEdgesMat = new THREE.LineBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.9,
+      });
+      groups.coacd.add(new THREE.LineSegments(hullEdgesGeo, hullEdgesMat));
+    }
+
     // Reframe camera target cleanly on object center
     if (controlsRef.current) {
       const h = twin.geometry.dimensions_m[2] ?? 0.06;
@@ -468,13 +534,14 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
     groups.com.visible = layers.com;
     groups.magnetic.visible = layers.magnetic;
     groups.grasp.visible = layers.grasp;
+    groups.coacd.visible = layers.coacd;
 
     if (meshSurfaceMatRef.current) {
-      const xrayMode = layers.com || layers.magnetic;
+      const xrayMode = layers.com || layers.magnetic || layers.coacd;
       meshSurfaceMatRef.current.opacity = xrayMode ? 0.52 : 0.9;
       meshSurfaceMatRef.current.needsUpdate = true;
     }
-  }, [layers]);
+  }, [layers, twin]);
 
   return (
     <div className="relative flex h-[380px] w-full flex-col overflow-hidden rounded-xl border border-surface-700/80 bg-[#090e17] sm:h-[460px] lg:h-[520px]">
@@ -512,6 +579,13 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
             <div className="rounded-md border border-emerald-500/40 bg-surface-950/85 px-2 py-1 font-mono text-[10px] text-emerald-300 backdrop-blur">
               Grasp W {(twin.grasp_synthesis.best_grasp.width_m * 1000).toFixed(1)} mm • θ_cone{' '}
               {twin.grasp_synthesis.friction_cone_half_angle_deg.toFixed(1)}°
+            </div>
+          )}
+          {layers.coacd && twin.coacd_collision && (
+            <div className="rounded-md border border-violet-500/40 bg-surface-950/85 px-2 py-1 font-mono text-[10px] text-violet-300 backdrop-blur">
+              CoACD {twin.coacd_collision.hull_count}{' '}
+              {twin.coacd_collision.hull_count === 1 ? 'hull' : 'hulls'} •{' '}
+              {twin.coacd_collision.total_volume_cm3.toFixed(1)} cm³
             </div>
           )}
         </div>

@@ -1,4 +1,4 @@
-import { Box, Crosshair, Hand, Magnet } from 'lucide-react';
+import { Box, Crosshair, Hand, Layers, Magnet } from 'lucide-react';
 import type { DigitalTwinResult, LayerVisibility } from '../types/twin';
 
 interface LayerSwitcherProps {
@@ -24,6 +24,9 @@ export function LayerSwitcher({ layers, onToggle, twin }: LayerSwitcherProps) {
     ? `Q ${(twin.grasp_synthesis.best_grasp.quality_score * 100).toFixed(0)}%`
     : undefined;
   const meshInfo = twin ? `${twin.geometry.faces.length} tris` : undefined;
+  const coacdInfo = twin?.coacd_collision
+    ? `${twin.coacd_collision.hull_count} ${twin.coacd_collision.hull_count === 1 ? 'hull' : 'hulls'}`
+    : undefined;
 
   const items: LayerDef[] = [
     {
@@ -61,6 +64,15 @@ export function LayerSwitcher({ layers, onToggle, twin }: LayerSwitcherProps) {
       dotColor: 'bg-emerald-400',
       icon: Hand,
       badge: graspInfo,
+    },
+    {
+      key: 'coacd',
+      label: 'CoACD Collision',
+      shortDesc: 'Convex Hulls',
+      activeClasses: 'border-violet-400/60 bg-violet-500/15 text-violet-200 shadow-[0_0_12px_rgba(167,139,250,0.2)]',
+      dotColor: 'bg-violet-400',
+      icon: Layers,
+      badge: coacdInfo,
     },
   ];
 
