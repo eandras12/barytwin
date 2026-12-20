@@ -1,12 +1,14 @@
-# TwinForge 3D — ESP32-S3 Firmware Contract (V1.6)
+# TwinForge 3D — ESP32-S3 C++20 Firmware (V1.6)
 
-This directory contains the **V1.6 ESP32-S3 interface contract** for TwinForge 3D.
-In **Spiral 1 (Vertical Slice 1)**, the platform runs in Mock-first mode (`backend/hardware/mock_hardware.py`). Physical flashing and driver implementation are scheduled for **V1.2+**.
+This directory contains the **V1.6 ESP32-S3 C++20 firmware drivers, protocol contract, and native host unit tests** for TwinForge 3D.
 
 ## Files
 - `platformio.ini` — PlatformIO build config for `esp32-s3-devkitc-1` (8MB Octal PSRAM, C++20, native USB-CDC, pinned `lib_deps`).
 - `include/protocol_contract.h` — Single source of truth for safe ESP32-S3 GPIO assignments (with compile-time `static_assert` guards), mechanical limits, state machine enums, and USB-CDC JSON RPC structs.
-- `src/main.cpp` — Minimal state-machine skeleton (`IDLE`, `HOMING`, `TARING`, `SCANNING`, `FAULT`) and `dispatch_rpc()` stub referencing `protocol_contract.h`.
+- `include/motion.h` & `src/motion.cpp` — 3× TMC2209 stepper driver (`Rotate`, `Tilt`, `Z-rail`), trapezoidal/triangular velocity profile planner (`plan_trapezoid_profile`), glitch-free `ENABLE = HIGH` boot init, endstop `HOME`, strict mechanical bounds (`0..40°`, `-360..360°`, `0..180 mm`), and immediate `emergency_stop()`.
+- `include/sensors.h` & `src/sensors.cpp` — `SensorHub` implementing synchronized 3× HX711 24-bit ADC reads (`tare`, `raw_to_grams`), LSM6DSO 6-axis IMU tilt (`accel_to_tilt_deg`), MMC5983MA 18-bit magnetometer SET/RESET degaussing (`compute_mmc5983ma_set_reset_uT`), and WS2812B cross-polarized LED ring control.
+- `include/firmware_controller.h` & `src/main.cpp` — `FirmwareController` composing `MotionController` + `SensorHub`, 8-command RPC dispatcher (`dispatch_rpc`), NDJSON response serializer (`format_response_ndjson`), and `#ifdef ARDUINO` USB-CDC `setup()`/`loop()`.
+- `test/test_firmware_host.cpp` — Native C++20 host unit test suite verifying GPIO safety, motion profiles, safety bounds, sensor calibration/SET-RESET degaussing, and RPC/NDJSON serialization.
 
 ## Safe ESP32-S3 GPIO Pinout
 
@@ -49,11 +51,10 @@ Example response:
 
 In V1.2+, `serial_bridge.py` will implement the same async hardware interface as `backend/hardware/mock_hardware.py` (`home()`, `tare()`, `move_tilt()`, `move_rotate()`, `move_z()`, `read_sensors()`, `set_led()`, `stop()`), translating each call into a sequenced NDJSON line over `pyserial` / `pyserial-asyncio` and validating `status == "OK"` and `seq` monotonicity before returning telemetry to `orchestrator.py`.
 
-## Host Syntax & `static_assert` Verification
+## Native C++20 Host Unit Tests
 
-Without installing PlatformIO, the C++20 pin-safety `static_assert` guards and stub syntax can be verified directly on macOS/Linux:
+Without installing PlatformIO, the full C++20 firmware driver suite, pin-safety `static_assert` guards, and RPC/NDJSON tests can be compiled and executed directly on macOS/Linux (compiling the binary to `/tmp` so no build artifacts enter Git):
 
 ```bash
-clang++ -std=c++20 -Wall -Wextra -Werror -fsyntax-only -x c++ firmware/include/protocol_contract.h
-clang++ -std=c++20 -Wall -Wextra -Werror -fsyntax-only -Ifirmware/include firmware/src/main.cpp
+clang++ -std=c++20 -Wall -Wextra -Werror -DTWINFORGE_HOST_TEST -Ifirmware/include firmware/src/motion.cpp firmware/src/sensors.cpp firmware/src/main.cpp firmware/test/test_firmware_host.cpp -o /tmp/twinforge_fw_test && /tmp/twinforge_fw_test
 ```

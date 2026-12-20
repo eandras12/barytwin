@@ -204,9 +204,20 @@ class LoopbackEsp32Transport(SerialTransport):
     - `STOP` clears `is_homed`, enters `FAULT` state, and responds `EMERGENCY_STOP`.
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        mass_kg: float = 0.245,
+        com_m: tuple[float, float, float] = (0.012, 0.008, 0.039),
+        dipole_pos_m: tuple[float, float, float] = (0.018, 0.014, 0.044),
+        dipole_moment_Am2: tuple[float, float, float] = (0.004, -0.002, 0.018),
+        load_cell_radius_m: float = 0.075,
+        load_cell_z_offset_m: float = 0.012,
+        mag_sensor_radius_m: float = 0.095,
+    ) -> None:
         self._open = True
         self._queue: Deque[str] = deque()
+        self.command_history: List[str] = []
         self.state: str = "IDLE"
         self.is_homed: bool = False
         self.tilt_deg: float = 0.0
@@ -214,9 +225,71 @@ class LoopbackEsp32Transport(SerialTransport):
         self.z_mm: float = 0.0
         self.led_brightness: int = 0
         self.led_cross_pol: bool = True
-        self.load_cells_g: List[float] = [81.67, 81.67, 81.67]
-        self.mag_uT: List[float] = [21.4, -4.8, -43.2]
+        self._mass_kg: float = float(mass_kg)
+        self._com_m: tuple[float, float, float] = tuple(float(v) for v in com_m)  # type: ignore[assignment]
+        self._dipole_pos_m: tuple[float, float, float] = tuple(float(v) for v in dipole_pos_m)  # type: ignore[assignment]
+        self._dipole_moment_Am2: tuple[float, float, float] = tuple(float(v) for v in dipole_moment_Am2)  # type: ignore[assignment]
+        self._load_cell_radius_m: float = float(load_cell_radius_m)
+        self._load_cell_z_offset_m: float = float(load_cell_z_offset_m)
+        self._mag_sensor_radius_m: float = float(mag_sensor_radius_m)
+        self._earth_bg_uT: List[float] = [21.4, -4.8, -43.2]
+        self.load_cells_g: List[float] = self._compute_load_cells_g(0.0)
+        self.mag_uT: List[float] = list(self._earth_bg_uT)
         self._timestamp_ms: int = 1000
+
+    def _compute_load_cells_g(self, tilt_deg: float) -> List[float]:
+        """Compute static-equilibrium 3x HX711 normal loads [g] for the simulated block."""
+        theta = math.radians(tilt_deg)
+        total_g = self._mass_kg * 1000.0 * math.cos(theta)
+        x_cm, y_cm, z_cm = self._com_m
+        x_proj = x_cm + (z_cm + self._load_cell_z_offset_m) * math.tan(theta)
+        r = self._load_cell_radius_m
+        sqrt3 = math.sqrt(3.0)
+        f0 = total_g * (1.0 / 3.0 + (2.0 * x_proj) / (3.0 * r))
+        f1 = total_g * (1.0 / 3.0 - x_proj / (3.0 * r) + y_cm / (r * sqrt3))
+        f2 = total_g * (1.0 / 3.0 - x_proj / (3.0 * r) - y_cm / (r * sqrt3))
+        return [round(f0, 4), round(f1, 4), round(f2, 4)]
+
+    def _compute_mag_uT(self, rotation_deg: float, z_mm: float) -> List[float]:
+        """Compute lab-frame Earth background + rotated cylindrical dipole field [uT]."""
+        phi = math.radians(rotation_deg)
+        c = math.cos(phi)
+        s = math.sin(phi)
+        r_s = self._mag_sensor_radius_m
+        z_m = z_mm / 1000.0
+
+        # Sensor position in body frame: R_z(-phi) @ (R_s, 0, z_m)
+        px = r_s * c
+        py = -r_s * s
+        pz = z_m
+
+        rx = px - self._dipole_pos_m[0]
+        ry = py - self._dipole_pos_m[1]
+        rz = pz - self._dipole_pos_m[2]
+        r_norm = math.sqrt(rx * rx + ry * ry + rz * rz)
+        if r_norm < 1e-9:
+            return list(self._earth_bg_uT)
+
+        mx, my, mz = self._dipole_moment_Am2
+        m_dot_r = mx * rx + my * ry + mz * rz
+        r3 = r_norm ** 3
+        r5 = r_norm ** 5
+        # mu_0 / (4*pi) = 1e-7 T*m/A; multiply by 1e6 -> 0.1 uT*m/A
+        scale_uT = 0.1
+        bx_body = scale_uT * (3.0 * m_dot_r * rx / r5 - mx / r3)
+        by_body = scale_uT * (3.0 * m_dot_r * ry / r5 - my / r3)
+        bz_body = scale_uT * (3.0 * m_dot_r * rz / r5 - mz / r3)
+
+        # Rotate body-frame dipole field back to lab frame via R_z(+phi)
+        bx_lab = c * bx_body - s * by_body
+        by_lab = s * bx_body + c * by_body
+        bz_lab = bz_body
+
+        return [
+            round(self._earth_bg_uT[0] + bx_lab, 4),
+            round(self._earth_bg_uT[1] + by_lab, 4),
+            round(self._earth_bg_uT[2] + bz_lab, 4),
+        ]
 
     @property
     def is_open(self) -> bool:
@@ -265,6 +338,7 @@ class LoopbackEsp32Transport(SerialTransport):
 
         seq_id = int(req.get("seq", req.get("seq_id", 0)))
         cmd = str(req.get("cmd", "")).upper()
+        self.command_history.append(cmd)
         status = "OK"
         message = "ok"
 
@@ -280,6 +354,7 @@ class LoopbackEsp32Transport(SerialTransport):
         elif cmd == "TARE":
             self.state = "TARING"
             self.load_cells_g = [0.0, 0.0, 0.0]
+            self.mag_uT = list(self._earth_bg_uT)
             self.state = "IDLE"
             message = "tared"
 
@@ -294,6 +369,7 @@ class LoopbackEsp32Transport(SerialTransport):
             else:
                 self.state = "SCANNING"
                 self.tilt_deg = target
+                self.load_cells_g = self._compute_load_cells_g(self.tilt_deg)
                 self.state = "IDLE"
                 message = "moved_tilt"
 
@@ -308,6 +384,7 @@ class LoopbackEsp32Transport(SerialTransport):
             else:
                 self.state = "SCANNING"
                 self.rotation_deg = target
+                self.mag_uT = self._compute_mag_uT(self.rotation_deg, self.z_mm)
                 self.state = "IDLE"
                 message = "moved_rotate"
 
@@ -322,6 +399,7 @@ class LoopbackEsp32Transport(SerialTransport):
             else:
                 self.state = "SCANNING"
                 self.z_mm = target
+                self.mag_uT = self._compute_mag_uT(self.rotation_deg, self.z_mm)
                 self.state = "IDLE"
                 message = "moved_z"
 

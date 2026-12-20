@@ -8,10 +8,10 @@ tags: [twinforge, moc, hub, status]
 # TwinForge 3D — Project Hub (MOC)
 
 ## Aktuális Státusz
-- **Aktív mérföldkő:** Spiral 3 (ESP32-S3 Serial Bridge + 120 fps OpenCV Optical Flow + Gemini AI Inspector) — **KÉSZ (PASS)** → Teljes V1.6 szoftveres stack kész; következő opcionális mérföldkő: Spiral 4 (valódi ESP32-S3 C++20 firmware driverek + fizikai hardveres integráció / V2 Metal 3DGS)
+- **Aktív mérföldkő:** **TwinForge 3D V1.6.0 — Spiral 0..4 TELJESEN KÉSZ (PASS)** (Firmware C++20 driverek + 108 host teszt, Backend 38 pytest, Frontend 3 vitest + 5-rétegű 3D/Rapier UI, `README.md`, `scripts/dev.sh`).
 - **Specifikáció verzió:** V1.6 Bulletproof (`SPEC.md` a repó gyökerében)
-- **Fejlesztési stratégia:** Mock-first Vertical Slice 1 → Spiral 2 (CoACD + MuJoCo + Export) → Spiral 3 (Serial + OpenCV + Gemini AI)
-- **Aktuális fókusz:** A teljes TwinForge 3D V1.6 szoftver-architektúra végponttól-végpontig működik, tesztelve és dokumentálva (35/35 backend pytest, 3/3 frontend vitest, 0 hiba élő böngésző QA-n).
+- **Fejlesztési stratégia:** Mock-first Vertical Slice 1 → Spiral 2 (CoACD + MuJoCo + Export) → Spiral 3 (Serial + OpenCV + Gemini AI) → Spiral 4 (ESP32-S3 C++20 Firmware + Serial Orchestrator + Release Docs)
+- **Aktuális fókusz:** A teljes V1.6.0 monorepo kiadásra kész; következő lépés a fizikai ESP32-S3 + 3D-nyomtatott hardver összeépítése és éles bench tesztje.
 
 ## Vault Térkép
 
@@ -19,10 +19,12 @@ tags: [twinforge, moc, hub, status]
 - [[architecture-overview]] — V1.6 szoftver-architektúra, ADR-001 (Prompt Looping döntések és macOS/CoACD/Dipólus pontosítások)
 
 ### 02 — Fejlesztési Naplók (Dev-Log)
-- [[2026-12-20-devlog]] — Spiral 2 (CoACD, MuJoCo Sim2Real, Export) és Spiral 3 (ESP32-S3 Serial Bridge, OpenCV Optical Flow, Gemini AI Inspector) napló
+- [[2026-12-20-devlog]] — Spiral 2, Spiral 3 és Spiral 4 (ESP32-S3 C++20 Firmware, Serial Orchestrator, README & `dev.sh`) napló
 - [[2026-12-19-devlog]] — Spiral 0 bootstrap és Spiral 1 (Vertical Slice 1) napló
 
 ### 03 — Agent Review Riportok (Stage C & Stage D)
+- [[2026-12-20-spiral-4-verifier]] — Spiral 4 Stage C Verifier riport (PASS — 108 C++20 + 38 pytest + 3 vitest)
+- [[2026-12-20-spiral-4-critic]] — Spiral 4 Stage D Adversarial Critic riport (CRITICAL/HIGH javítva, fizikai bench kockázatok naplózva)
 - [[2026-12-20-spiral-3-verifier]] — Spiral 3 Stage C Verifier & Live QA riport (PASS)
 - [[2026-12-20-spiral-3-critic]] — Spiral 3 Stage D Adversarial Critic riport (2 CRITICAL + 4 HIGH javítva)
 - [[2026-12-20-spiral-2-verifier]] — Spiral 2 Stage C Verifier & Live QA riport (PASS)

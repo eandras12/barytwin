@@ -1,0 +1,299 @@
+#include "motion.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+#ifdef ARDUINO
+#include <Arduino.h>
+#else
+namespace {
+constexpr uint8_t kGpioInputPullup = 0x05;
+constexpr uint8_t kGpioOutput = 0x03;
+constexpr uint8_t kGpioHigh = 0x1;
+constexpr uint8_t kGpioLow = 0x0;
+
+inline void pinMode(uint8_t, uint8_t) noexcept {}
+inline void digitalWrite(uint8_t, uint8_t) noexcept {}
+}  // namespace
+#endif
+
+namespace twinforge::motion {
+
+namespace {
+
+#ifdef ARDUINO
+constexpr uint8_t kPinModeOutput = OUTPUT;
+constexpr uint8_t kPinModeInputPullup = INPUT_PULLUP;
+constexpr uint8_t kLevelHigh = HIGH;
+constexpr uint8_t kLevelLow = LOW;
+#else
+constexpr uint8_t kPinModeOutput = kGpioOutput;
+constexpr uint8_t kPinModeInputPullup = kGpioInputPullup;
+constexpr uint8_t kLevelHigh = kGpioHigh;
+constexpr uint8_t kLevelLow = kGpioLow;
+#endif
+
+constexpr float kHomeEpsilon = 1e-4f;
+
+}  // namespace
+
+TrapezoidProfile plan_trapezoid_profile(int32_t steps,
+                                        float max_speed_sps,
+                                        float accel_sps2) noexcept {
+    TrapezoidProfile profile{};
+    if (steps == 0 || !std::isfinite(max_speed_sps) || !std::isfinite(accel_sps2) ||
+        max_speed_sps <= 0.0f || accel_sps2 <= 0.0f) {
+        return profile;
+    }
+
+    const int64_t abs_steps64 = (steps < 0) ? -static_cast<int64_t>(steps)
+                                            : static_cast<int64_t>(steps);
+    const int64_t clamped64 = std::min<int64_t>(abs_steps64, INT32_MAX);
+    profile.total_steps = static_cast<int32_t>(clamped64);
+    profile.direction = (steps > 0) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+
+    const double v_max = static_cast<double>(max_speed_sps);
+    const double accel = static_cast<double>(accel_sps2);
+    const double total = static_cast<double>(abs_steps64);
+
+    // Distance to accelerate from rest to v_max: d_a = v_max^2 / (2 * a)
+    const double d_accel_full = (v_max * v_max) / (2.0 * accel);
+
+    if (2.0 * d_accel_full <= total) {
+        // Trapezoidal profile: accel -> cruise -> decel
+        const auto accel_steps = static_cast<int32_t>(std::floor(d_accel_full));
+        profile.accel_steps = accel_steps;
+        profile.decel_steps = accel_steps;
+        profile.cruise_steps = profile.total_steps - profile.accel_steps - profile.decel_steps;
+        profile.peak_rate_sps = max_speed_sps;
+        profile.estimated_duration_s = static_cast<float>((total / v_max) + (v_max / accel));
+    } else {
+        // Triangular profile: never reaches v_max
+        profile.accel_steps = profile.total_steps / 2;
+        profile.cruise_steps = 0;
+        profile.decel_steps = profile.total_steps - profile.accel_steps;
+        const double v_peak = std::sqrt(accel * total);
+        profile.peak_rate_sps = static_cast<float>(std::min(v_max, v_peak));
+        profile.estimated_duration_s = static_cast<float>((2.0 * v_peak) / accel);
+    }
+
+    return profile;
+}
+
+void MotionController::init_gpio() noexcept {
+    using contract::Pinout;
+
+    // Glitch-free TMC2209 startup: drive ENABLE HIGH (disabled) BEFORE OUTPUT mode.
+    disable_steppers();
+    pinMode(Pinout::kStepperEnable, kPinModeOutput);
+
+    pinMode(Pinout::kStepperRotateStep, kPinModeOutput);
+    pinMode(Pinout::kStepperRotateDir, kPinModeOutput);
+    pinMode(Pinout::kStepperTiltStep, kPinModeOutput);
+    pinMode(Pinout::kStepperTiltDir, kPinModeOutput);
+    pinMode(Pinout::kStepperZStep, kPinModeOutput);
+    pinMode(Pinout::kStepperZDir, kPinModeOutput);
+
+    digitalWrite(Pinout::kStepperRotateStep, kLevelLow);
+    digitalWrite(Pinout::kStepperTiltStep, kLevelLow);
+    digitalWrite(Pinout::kStepperZStep, kLevelLow);
+
+    pinMode(Pinout::kEndstopTiltHome, kPinModeInputPullup);
+    pinMode(Pinout::kEndstopZHome, kPinModeInputPullup);
+}
+
+void MotionController::enable_steppers() noexcept {
+    // Active-low TMC2209 ENABLE
+    digitalWrite(contract::Pinout::kStepperEnable, kLevelLow);
+    steppers_enabled_ = true;
+}
+
+void MotionController::disable_steppers() noexcept {
+    // Active-low TMC2209 ENABLE: HIGH disables motor coils immediately
+    digitalWrite(contract::Pinout::kStepperEnable, kLevelHigh);
+    steppers_enabled_ = false;
+}
+
+void MotionController::execute_profile(uint8_t step_pin,
+                                       uint8_t dir_pin,
+                                       const TrapezoidProfile& profile) noexcept {
+    last_profile_ = profile;
+    if (profile.total_steps <= 0) {
+        return;
+    }
+
+    digitalWrite(dir_pin, profile.direction >= 0 ? kLevelHigh : kLevelLow);
+
+#ifdef ARDUINO
+    // Real-time pulse generator using trapezoid step intervals.
+    const float peak_sps = std::max(1.0f, profile.peak_rate_sps);
+    const uint32_t cruise_period_us = static_cast<uint32_t>(1000000.0f / peak_sps);
+    for (int32_t i = 0; i < profile.total_steps; ++i) {
+        uint32_t period_us = cruise_period_us;
+        if (i < profile.accel_steps && profile.accel_steps > 0) {
+            const float frac = static_cast<float>(i + 1) / static_cast<float>(profile.accel_steps);
+            const float rate = std::max(50.0f, peak_sps * std::sqrt(frac));
+            period_us = static_cast<uint32_t>(1000000.0f / rate);
+        } else if (i >= profile.accel_steps + profile.cruise_steps && profile.decel_steps > 0) {
+            const int32_t rem = profile.total_steps - i;
+            const float frac = static_cast<float>(rem) / static_cast<float>(profile.decel_steps);
+            const float rate = std::max(50.0f, peak_sps * std::sqrt(frac));
+            period_us = static_cast<uint32_t>(1000000.0f / rate);
+        }
+        const uint32_t half_us = std::max<uint32_t>(5u, period_us / 2u);
+        digitalWrite(step_pin, kLevelHigh);
+        delayMicroseconds(half_us);
+        digitalWrite(step_pin, kLevelLow);
+        delayMicroseconds(half_us);
+    }
+#else
+    (void)step_pin;
+#endif
+
+    total_steps_executed_ += profile.total_steps;
+}
+
+contract::StatusCode MotionController::home_all() noexcept {
+    using contract::Pinout;
+    using contract::StatusCode;
+
+    enable_steppers();
+
+#ifdef ARDUINO
+    // Drive tilt axis toward tilt home endstop (active-low).
+    digitalWrite(Pinout::kStepperTiltDir, kLevelLow);
+    int32_t tilt_steps = 0;
+    while (digitalRead(Pinout::kEndstopTiltHome) != kLevelLow && tilt_steps < kMaxHomingSteps) {
+        digitalWrite(Pinout::kStepperTiltStep, kLevelHigh);
+        delayMicroseconds(300);
+        digitalWrite(Pinout::kStepperTiltStep, kLevelLow);
+        delayMicroseconds(300);
+        ++tilt_steps;
+    }
+    if (digitalRead(Pinout::kEndstopTiltHome) != kLevelLow) {
+        disable_steppers();
+        is_homed_ = false;
+        return StatusCode::ENDSTOP_TRIGGERED;
+    }
+
+    // Drive Z-rail carriage toward Z home endstop (active-low).
+    digitalWrite(Pinout::kStepperZDir, kLevelLow);
+    int32_t z_steps = 0;
+    while (digitalRead(Pinout::kEndstopZHome) != kLevelLow && z_steps < kMaxHomingSteps) {
+        digitalWrite(Pinout::kStepperZStep, kLevelHigh);
+        delayMicroseconds(250);
+        digitalWrite(Pinout::kStepperZStep, kLevelLow);
+        delayMicroseconds(250);
+        ++z_steps;
+    }
+    if (digitalRead(Pinout::kEndstopZHome) != kLevelLow) {
+        disable_steppers();
+        is_homed_ = false;
+        return StatusCode::ENDSTOP_TRIGGERED;
+    }
+#endif
+
+    tilt_deg_ = 0.0f;
+    rotation_deg_ = 0.0f;
+    z_mm_ = 0.0f;
+    endstop_tilt_home_ = true;
+    endstop_z_home_ = true;
+    is_homed_ = true;
+    last_profile_ = TrapezoidProfile{};
+    return StatusCode::OK;
+}
+
+contract::StatusCode MotionController::move_tilt_deg(float target_deg,
+                                                     float speed_deg_per_s) noexcept {
+    using contract::Pinout;
+    using contract::StatusCode;
+
+    if (!is_homed_) {
+        return StatusCode::NOT_HOMED;
+    }
+    if (!std::isfinite(target_deg) ||
+        target_deg < contract::kMinTiltDeg ||
+        target_deg > contract::kMaxTiltDeg) {
+        return StatusCode::OUT_OF_RANGE;
+    }
+
+    const float clamped_speed = (std::isfinite(speed_deg_per_s) && speed_deg_per_s > 0.0f)
+                                    ? speed_deg_per_s
+                                    : kDefaultTiltSpeedDegPerS;
+    const float delta_deg = target_deg - tilt_deg_;
+    const auto delta_steps = static_cast<int32_t>(std::lround(delta_deg * kStepsPerDegTilt));
+    const float max_sps = clamped_speed * kStepsPerDegTilt;
+    const TrapezoidProfile profile = plan_trapezoid_profile(delta_steps, max_sps, kDefaultAccelSps2);
+
+    execute_profile(Pinout::kStepperTiltStep, Pinout::kStepperTiltDir, profile);
+
+    tilt_deg_ = target_deg;
+    endstop_tilt_home_ = std::fabs(tilt_deg_) < kHomeEpsilon;
+    return StatusCode::OK;
+}
+
+contract::StatusCode MotionController::move_rotate_deg(float target_deg,
+                                                       float speed_deg_per_s) noexcept {
+    using contract::Pinout;
+    using contract::StatusCode;
+
+    if (!is_homed_) {
+        return StatusCode::NOT_HOMED;
+    }
+    if (!std::isfinite(target_deg) ||
+        target_deg < contract::kMinRotateDeg ||
+        target_deg > contract::kMaxRotateDeg) {
+        return StatusCode::OUT_OF_RANGE;
+    }
+
+    const float clamped_speed = (std::isfinite(speed_deg_per_s) && speed_deg_per_s > 0.0f)
+                                    ? speed_deg_per_s
+                                    : kDefaultRotateSpeedDegPerS;
+    const float delta_deg = target_deg - rotation_deg_;
+    const auto delta_steps = static_cast<int32_t>(std::lround(delta_deg * kStepsPerDegRotate));
+    const float max_sps = clamped_speed * kStepsPerDegRotate;
+    const TrapezoidProfile profile = plan_trapezoid_profile(delta_steps, max_sps, kDefaultAccelSps2);
+
+    execute_profile(Pinout::kStepperRotateStep, Pinout::kStepperRotateDir, profile);
+
+    rotation_deg_ = target_deg;
+    return StatusCode::OK;
+}
+
+contract::StatusCode MotionController::move_z_mm(float target_mm,
+                                                 float speed_mm_per_s) noexcept {
+    using contract::Pinout;
+    using contract::StatusCode;
+
+    if (!is_homed_) {
+        return StatusCode::NOT_HOMED;
+    }
+    if (!std::isfinite(target_mm) ||
+        target_mm < contract::kMinZMm ||
+        target_mm > contract::kMaxZMm) {
+        return StatusCode::OUT_OF_RANGE;
+    }
+
+    const float clamped_speed = (std::isfinite(speed_mm_per_s) && speed_mm_per_s > 0.0f)
+                                    ? speed_mm_per_s
+                                    : kDefaultZSpeedMmPerS;
+    const float delta_mm = target_mm - z_mm_;
+    const auto delta_steps = static_cast<int32_t>(std::lround(delta_mm * kStepsPerMmZ));
+    const float max_sps = clamped_speed * kStepsPerMmZ;
+    const TrapezoidProfile profile = plan_trapezoid_profile(delta_steps, max_sps, kDefaultAccelSps2);
+
+    execute_profile(Pinout::kStepperZStep, Pinout::kStepperZDir, profile);
+
+    z_mm_ = target_mm;
+    endstop_z_home_ = std::fabs(z_mm_) < kHomeEpsilon;
+    return StatusCode::OK;
+}
+
+void MotionController::emergency_stop() noexcept {
+    disable_steppers();
+    is_homed_ = false;
+    last_profile_ = TrapezoidProfile{};
+}
+
+}  // namespace twinforge::motion

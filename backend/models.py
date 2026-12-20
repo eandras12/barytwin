@@ -18,7 +18,7 @@ HardwareMode = Literal["mock", "serial"]
 class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
     mode: HardwareMode = "mock"
-    version: str = "1.6.0-s3"
+    version: str = "1.6.0"
 
 
 class ScanRequest(BaseModel):

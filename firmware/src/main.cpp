@@ -1,199 +1,394 @@
-// TwinForge 3D — ESP32-S3 Firmware Entrypoint Stub (V1.6 Contract)
-// Spiral 1 provides the state-machine skeleton and JSON RPC dispatch contract.
-// Physical motor stepping and I2C/HX711 driver loops are implemented in V1.2+.
+// TwinForge 3D — ESP32-S3 Firmware Entrypoint & RPC Controller (V1.6)
+// Composes MotionController (3x TMC2209) + SensorHub (3x HX711, LSM6DSO, MMC5983MA, WS2812B).
 
-#include "protocol_contract.h"
+#include "firmware_controller.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <string_view>
 
 #ifdef ARDUINO
 #include <Arduino.h>
-#else
-// Minimal host-side shims to allow C++20 syntax verification without ESP-IDF/Arduino SDK
-#include <cstdint>
-#define INPUT 0x01
-#define INPUT_PULLUP 0x05
-#define OUTPUT 0x03
-#define HIGH 0x1
-#define LOW 0x0
-inline void pinMode(uint8_t, uint8_t) {}
-inline void digitalWrite(uint8_t, uint8_t) {}
-inline uint64_t millis() { return 0; }
 #endif
+
+namespace twinforge::firmware {
 
 namespace {
 
-using namespace twinforge::contract;
-
-struct ControllerContext {
-    SystemState state = SystemState::IDLE;
-    bool is_homed = false;
-    bool is_tared = false;
-    SensorSnapshot telemetry{};
-};
-
-ControllerContext g_ctx{};
-
-void disable_steppers_safe() {
-    // TMC2209 ENABLE is active-low: HIGH disables motor coils immediately.
-    digitalWrite(Pinout::kStepperEnable, HIGH);
+uint64_t current_timestamp_ms(uint64_t& fallback_ms) noexcept {
+#ifdef ARDUINO
+    (void)fallback_ms;
+    return static_cast<uint64_t>(millis());
+#else
+    fallback_ms += 10u;
+    return fallback_ms;
+#endif
 }
 
-void enable_steppers() {
-    digitalWrite(Pinout::kStepperEnable, LOW);
+float finite_or_zero(float v) noexcept {
+    return std::isfinite(v) ? v : 0.0f;
 }
 
-void configure_gpio() {
-    pinMode(Pinout::kStepperRotateStep, OUTPUT);
-    pinMode(Pinout::kStepperRotateDir, OUTPUT);
-    pinMode(Pinout::kStepperTiltStep, OUTPUT);
-    pinMode(Pinout::kStepperTiltDir, OUTPUT);
-    pinMode(Pinout::kStepperZStep, OUTPUT);
-    pinMode(Pinout::kStepperZDir, OUTPUT);
-    // Drive ENABLE HIGH (inactive) BEFORE configuring as OUTPUT to prevent boot glitch.
-    disable_steppers_safe();
-    pinMode(Pinout::kStepperEnable, OUTPUT);
+}  // namespace
 
-    pinMode(Pinout::kEndstopTiltHome, INPUT_PULLUP);
-    pinMode(Pinout::kEndstopZHome, INPUT_PULLUP);
-    pinMode(Pinout::kHx711Sck, OUTPUT);
-    pinMode(Pinout::kHx711Dout1, INPUT);
-    pinMode(Pinout::kHx711Dout2, INPUT);
-    pinMode(Pinout::kHx711Dout3, INPUT);
-    pinMode(Pinout::kLedRingData, OUTPUT);
+void FirmwareController::init() noexcept {
+    motion_.init_gpio();
+    sensors_.init();
+    state_ = contract::SystemState::IDLE;
 }
 
-RpcResponse dispatch_rpc(const RpcRequest& req) {
-    RpcResponse resp{};
+contract::SensorSnapshot FirmwareController::capture_snapshot() noexcept {
+    return sensors_.sample_all(
+        motion_.tilt_deg(),
+        motion_.rotation_deg(),
+        motion_.z_mm(),
+        motion_.endstop_tilt_home(),
+        motion_.endstop_z_home(),
+        current_timestamp_ms(monotonic_ms_));
+}
+
+contract::RpcResponse FirmwareController::dispatch_rpc(
+    const contract::RpcRequest& req) noexcept {
+    using contract::CommandType;
+    using contract::StatusCode;
+    using contract::SystemState;
+
+    contract::RpcResponse resp{};
     resp.seq_id = req.seq_id;
-    resp.sensors = g_ctx.telemetry;
-    resp.sensors.timestamp_ms = millis();
 
     // STOP always takes immediate priority regardless of current state.
     if (req.cmd == CommandType::STOP) {
-        disable_steppers_safe();
-        g_ctx.is_homed = false;
-        g_ctx.state = SystemState::IDLE;
+        motion_.emergency_stop();
+        state_ = SystemState::FAULT;
         resp.status = StatusCode::EMERGENCY_STOP;
-        resp.state = g_ctx.state;
+        resp.state = state_;
+        resp.sensors = capture_snapshot();
         resp.message = "steppers_disabled_rehome_required";
         return resp;
     }
 
-    if (g_ctx.state == SystemState::FAULT) {
-        resp.status = StatusCode::SENSOR_FAULT;
-        resp.state = g_ctx.state;
-        resp.message = "fault_active_send_stop_to_reset";
+    if (state_ == SystemState::FAULT && req.cmd != CommandType::HOME &&
+        req.cmd != CommandType::READ_SENSORS) {
+        resp.status = motion_.is_homed() ? StatusCode::SENSOR_FAULT : StatusCode::NOT_HOMED;
+        resp.state = state_;
+        resp.sensors = capture_snapshot();
+        resp.message = "fault_active_home_required";
         return resp;
     }
 
     switch (req.cmd) {
-        case CommandType::HOME:
-            // V1.2: Drive tilt and Z-rail toward kEndstopTiltHome / kEndstopZHome.
-            g_ctx.state = SystemState::HOMING;
-            enable_steppers();
-            g_ctx.telemetry.tilt_deg = 0.0f;
-            g_ctx.telemetry.rotation_deg = 0.0f;
-            g_ctx.telemetry.z_mm = 0.0f;
-            g_ctx.is_homed = true;
-            g_ctx.state = SystemState::IDLE;
-            resp.message = "homed_stub";
+        case CommandType::HOME: {
+            state_ = SystemState::HOMING;
+            const StatusCode st = motion_.home_all();
+            state_ = (st == StatusCode::OK) ? SystemState::IDLE : SystemState::FAULT;
+            resp.status = st;
+            resp.message = (st == StatusCode::OK) ? "homed" : "homing_failed";
             break;
+        }
 
-        case CommandType::TARE:
-            // V1.2: Sample 3x HX711 + MMC5983MA empty-table baseline across angles.
-            g_ctx.state = SystemState::TARING;
-            g_ctx.telemetry.load_cells_g = {0.0f, 0.0f, 0.0f};
-            g_ctx.is_tared = true;
-            g_ctx.state = SystemState::IDLE;
-            resp.message = "tared_stub";
+        case CommandType::TARE: {
+            state_ = SystemState::TARING;
+            sensors_.tare();
+            state_ = SystemState::IDLE;
+            resp.status = StatusCode::OK;
+            resp.message = "tared";
             break;
+        }
 
-        case CommandType::MOVE_TILT:
-            if (!g_ctx.is_homed) {
-                resp.status = StatusCode::NOT_HOMED;
+        case CommandType::MOVE_TILT: {
+            state_ = SystemState::SCANNING;
+            const StatusCode st = motion_.move_tilt_deg(req.target_deg, req.speed_deg_per_s);
+            state_ = SystemState::IDLE;
+            resp.status = st;
+            if (st == StatusCode::OK) {
+                resp.message = "moved_tilt";
+            } else if (st == StatusCode::NOT_HOMED) {
                 resp.message = "home_required";
-                break;
-            }
-            if (req.target_deg < kMinTiltDeg || req.target_deg > kMaxTiltDeg) {
-                resp.status = StatusCode::OUT_OF_RANGE;
+            } else {
                 resp.message = "tilt_out_of_range_0_40_deg";
-                break;
             }
-            // V1.2: Execute TMC2209 worm-gear step profile and verify with LSM6DSO IMU.
-            g_ctx.state = SystemState::SCANNING;
-            g_ctx.telemetry.tilt_deg = req.target_deg;
-            g_ctx.state = SystemState::IDLE;
-            resp.message = "tilt_moved_stub";
             break;
+        }
 
-        case CommandType::MOVE_ROTATE:
-            if (!g_ctx.is_homed) {
-                resp.status = StatusCode::NOT_HOMED;
+        case CommandType::MOVE_ROTATE: {
+            state_ = SystemState::SCANNING;
+            const StatusCode st = motion_.move_rotate_deg(req.target_deg, req.speed_deg_per_s);
+            state_ = SystemState::IDLE;
+            resp.status = st;
+            if (st == StatusCode::OK) {
+                resp.message = "moved_rotate";
+            } else if (st == StatusCode::NOT_HOMED) {
                 resp.message = "home_required";
-                break;
+            } else {
+                resp.message = "rotate_out_of_range_neg360_360_deg";
             }
-            if (req.target_deg < kMinRotateDeg || req.target_deg > kMaxRotateDeg) {
-                resp.status = StatusCode::OUT_OF_RANGE;
-                resp.message = "rotate_out_of_range";
-                break;
-            }
-            // V1.2: Execute bidirectional turntable rotation (no slip ring).
-            g_ctx.state = SystemState::SCANNING;
-            g_ctx.telemetry.rotation_deg = req.target_deg;
-            g_ctx.state = SystemState::IDLE;
-            resp.message = "rotate_moved_stub";
             break;
+        }
 
-        case CommandType::MOVE_Z:
-            if (!g_ctx.is_homed) {
-                resp.status = StatusCode::NOT_HOMED;
+        case CommandType::MOVE_Z: {
+            state_ = SystemState::SCANNING;
+            const StatusCode st = motion_.move_z_mm(req.target_mm);
+            state_ = SystemState::IDLE;
+            resp.status = st;
+            if (st == StatusCode::OK) {
+                resp.message = "moved_z";
+            } else if (st == StatusCode::NOT_HOMED) {
                 resp.message = "home_required";
-                break;
-            }
-            if (req.target_mm < kMinZMm || req.target_mm > kMaxZMm) {
-                resp.status = StatusCode::OUT_OF_RANGE;
+            } else {
                 resp.message = "z_out_of_range_0_180_mm";
-                break;
             }
-            // V1.2: Drive T8 leadscrew Z-rail carriage for cylindrical magnetic scan.
-            g_ctx.state = SystemState::SCANNING;
-            g_ctx.telemetry.z_mm = req.target_mm;
-            g_ctx.state = SystemState::IDLE;
-            resp.message = "z_moved_stub";
             break;
+        }
 
-        case CommandType::READ_SENSORS:
-            // V1.2: Synchronized read of 3x HX711, LSM6DSO (I2C0), MMC5983MA (I2C1).
-            resp.message = "sensors_read_stub";
+        case CommandType::READ_SENSORS: {
+            resp.status = StatusCode::OK;
+            resp.message = "sensors_ok";
             break;
+        }
 
-        case CommandType::SET_LED:
-            // V1.2: Update WS2812B cross-polarized ring brightness on kLedRingData.
-            resp.message = "led_updated_stub";
+        case CommandType::SET_LED: {
+            sensors_.set_led(req.led_brightness, req.led_cross_pol);
+            resp.status = StatusCode::OK;
+            resp.message = "led_updated";
             break;
+        }
 
         case CommandType::STOP:
             break;
     }
 
-    resp.state = g_ctx.state;
-    resp.sensors = g_ctx.telemetry;
-    resp.sensors.timestamp_ms = millis();
+    resp.state = state_;
+    resp.sensors = capture_snapshot();
     return resp;
+}
+
+std::string format_response_ndjson(const contract::RpcResponse& resp) {
+    const auto status_sv = contract::to_string(resp.status);
+    const auto state_sv = contract::to_string(resp.state);
+    const auto& s = resp.sensors;
+
+    char buf[contract::kMaxFrameBytes];
+    const int n = std::snprintf(
+        buf,
+        sizeof(buf),
+        "{\"seq\":%u,\"status\":\"%.*s\",\"state\":\"%.*s\","
+        "\"sensors\":{\"tilt_deg\":%.3f,\"rotation_deg\":%.3f,\"z_mm\":%.3f,"
+        "\"load_cells_g\":[%.3f,%.3f,%.3f],"
+        "\"mag_uT\":[%.3f,%.3f,%.3f],"
+        "\"accel_mps2\":[%.3f,%.3f,%.3f],"
+        "\"endstop_tilt_home\":%s,\"endstop_z_home\":%s,"
+        "\"timestamp_ms\":%llu},"
+        "\"message\":\"%.*s\"}\n",
+        static_cast<unsigned int>(resp.seq_id),
+        static_cast<int>(status_sv.size()),
+        status_sv.data(),
+        static_cast<int>(state_sv.size()),
+        state_sv.data(),
+        static_cast<double>(finite_or_zero(s.tilt_deg)),
+        static_cast<double>(finite_or_zero(s.rotation_deg)),
+        static_cast<double>(finite_or_zero(s.z_mm)),
+        static_cast<double>(finite_or_zero(s.load_cells_g[0])),
+        static_cast<double>(finite_or_zero(s.load_cells_g[1])),
+        static_cast<double>(finite_or_zero(s.load_cells_g[2])),
+        static_cast<double>(finite_or_zero(s.mag_uT[0])),
+        static_cast<double>(finite_or_zero(s.mag_uT[1])),
+        static_cast<double>(finite_or_zero(s.mag_uT[2])),
+        static_cast<double>(finite_or_zero(s.accel_mps2[0])),
+        static_cast<double>(finite_or_zero(s.accel_mps2[1])),
+        static_cast<double>(finite_or_zero(s.accel_mps2[2])),
+        s.endstop_tilt_home ? "true" : "false",
+        s.endstop_z_home ? "true" : "false",
+        static_cast<unsigned long long>(s.timestamp_ms),
+        static_cast<int>(resp.message.size()),
+        resp.message.data());
+
+    if (n <= 0 || static_cast<std::size_t>(n) >= sizeof(buf)) {
+        return "{\"seq\":0,\"status\":\"SENSOR_FAULT\",\"state\":\"FAULT\",\"sensors\":{},\"message\":\"format_error\"}\n";
+    }
+    return std::string(buf, static_cast<std::size_t>(n));
+}
+
+namespace {
+
+bool extract_json_string(std::string_view json, std::string_view key, std::string_view& out) noexcept {
+    std::string pattern = "\"";
+    pattern.append(key);
+    pattern.append("\"");
+    const std::size_t kpos = json.find(pattern);
+    if (kpos == std::string_view::npos) return false;
+    const std::size_t colon = json.find(':', kpos + pattern.size());
+    if (colon == std::string_view::npos) return false;
+    const std::size_t q1 = json.find('"', colon + 1);
+    if (q1 == std::string_view::npos) return false;
+    const std::size_t q2 = json.find('"', q1 + 1);
+    if (q2 == std::string_view::npos) return false;
+    out = json.substr(q1 + 1, q2 - q1 - 1);
+    return true;
+}
+
+bool extract_json_number(std::string_view json, std::string_view key, double& out) noexcept {
+    std::string pattern = "\"";
+    pattern.append(key);
+    pattern.append("\"");
+    const std::size_t kpos = json.find(pattern);
+    if (kpos == std::string_view::npos) return false;
+    const std::size_t colon = json.find(':', kpos + pattern.size());
+    if (colon == std::string_view::npos) return false;
+    std::size_t pos = colon + 1;
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
+    if (pos >= json.size()) return false;
+    char numbuf[48];
+    std::size_t nlen = 0;
+    while (pos + nlen < json.size() && nlen < sizeof(numbuf) - 1) {
+        const char c = json[pos + nlen];
+        if ((c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E') {
+            numbuf[nlen++] = c;
+        } else {
+            break;
+        }
+    }
+    if (nlen == 0) return false;
+    numbuf[nlen] = '\0';
+    char* endptr = nullptr;
+    const double val = std::strtod(numbuf, &endptr);
+    if (endptr == numbuf || !std::isfinite(val)) return false;
+    out = val;
+    return true;
+}
+
+bool extract_json_bool(std::string_view json, std::string_view key, bool& out) noexcept {
+    std::string pattern = "\"";
+    pattern.append(key);
+    pattern.append("\"");
+    const std::size_t kpos = json.find(pattern);
+    if (kpos == std::string_view::npos) return false;
+    const std::size_t colon = json.find(':', kpos + pattern.size());
+    if (colon == std::string_view::npos) return false;
+    std::size_t pos = colon + 1;
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
+    if (json.substr(pos).starts_with("true")) {
+        out = true;
+        return true;
+    }
+    if (json.substr(pos).starts_with("false")) {
+        out = false;
+        return true;
+    }
+    return false;
 }
 
 }  // namespace
 
+bool parse_request_ndjson(std::string_view line, contract::RpcRequest& out) noexcept {
+    if (line.empty() || line.size() > contract::kMaxFrameBytes) {
+        return false;
+    }
+    out = contract::RpcRequest{};
+    double seq_val = 0.0;
+    if (extract_json_number(line, "seq", seq_val) && seq_val >= 0.0) {
+        out.seq_id = static_cast<uint32_t>(seq_val);
+    }
+    std::string_view cmd_sv{};
+    if (!extract_json_string(line, "cmd", cmd_sv)) {
+        return false;
+    }
+    using contract::CommandType;
+    if (cmd_sv == "HOME") {
+        out.cmd = CommandType::HOME;
+    } else if (cmd_sv == "TARE") {
+        out.cmd = CommandType::TARE;
+    } else if (cmd_sv == "MOVE_TILT") {
+        out.cmd = CommandType::MOVE_TILT;
+    } else if (cmd_sv == "MOVE_ROTATE") {
+        out.cmd = CommandType::MOVE_ROTATE;
+    } else if (cmd_sv == "MOVE_Z") {
+        out.cmd = CommandType::MOVE_Z;
+    } else if (cmd_sv == "READ_SENSORS") {
+        out.cmd = CommandType::READ_SENSORS;
+    } else if (cmd_sv == "SET_LED") {
+        out.cmd = CommandType::SET_LED;
+    } else if (cmd_sv == "STOP") {
+        out.cmd = CommandType::STOP;
+    } else {
+        return false;
+    }
+
+    double num = 0.0;
+    if (extract_json_number(line, "target_deg", num)) {
+        out.target_deg = static_cast<float>(num);
+    }
+    if (extract_json_number(line, "target_mm", num)) {
+        out.target_mm = static_cast<float>(num);
+    }
+    if (extract_json_number(line, "speed_deg_per_s", num)) {
+        out.speed_deg_per_s = static_cast<float>(num);
+    }
+    if (extract_json_number(line, "brightness", num)) {
+        if (num >= 0.0 && num <= 255.0) {
+            out.led_brightness = static_cast<uint8_t>(num);
+        }
+    }
+    bool bval = true;
+    if (extract_json_bool(line, "cross_pol", bval)) {
+        out.led_cross_pol = bval;
+    }
+    return true;
+}
+
+}  // namespace twinforge::firmware
+
+#ifndef TWINFORGE_HOST_TEST
+
+namespace {
+twinforge::firmware::FirmwareController g_controller{};
+#ifdef ARDUINO
+char g_rx_buf[twinforge::contract::kMaxFrameBytes];
+std::size_t g_rx_len = 0;
+#endif
+}  // namespace
+
 void setup() {
-    configure_gpio();
+    g_controller.init();
 #ifdef ARDUINO
     Serial.begin(twinforge::contract::kNominalBaudRate);
-    // V1.2: Initialize Wire (I2C0: 8/9), Wire1 (I2C1: 10/11), 3x HX711, FastLED.
 #endif
-    g_ctx.state = twinforge::contract::SystemState::IDLE;
 }
 
 void loop() {
-    // V1.2: Read newline-delimited JSON lines from USB-CDC Serial, parse via
-    // ArduinoJson into RpcRequest, invoke dispatch_rpc(), and write JSON response.
-    (void)dispatch_rpc;
+#ifdef ARDUINO
+    // Bounded NDJSON line reader (prevents unbounded heap growth / DoS)
+    while (Serial.available() > 0) {
+        const int ch = Serial.read();
+        if (ch < 0) break;
+        if (ch == twinforge::contract::kFrameDelimiter) {
+            if (g_rx_len > 0) {
+                twinforge::contract::RpcRequest req{};
+                twinforge::contract::RpcResponse resp{};
+                if (twinforge::firmware::parse_request_ndjson(
+                        std::string_view(g_rx_buf, g_rx_len), req)) {
+                    resp = g_controller.dispatch_rpc(req);
+                } else {
+                    resp.status = twinforge::contract::StatusCode::INVALID_CMD;
+                    resp.state = g_controller.state();
+                    resp.message = "invalid_ndjson_request";
+                }
+                const auto out = twinforge::firmware::format_response_ndjson(resp);
+                Serial.print(out.c_str());
+                g_rx_len = 0;
+            }
+        } else if (g_rx_len < sizeof(g_rx_buf) - 1u) {
+            g_rx_buf[g_rx_len++] = static_cast<char>(ch);
+        } else {
+            // Frame exceeded kMaxFrameBytes: discard until newline
+            g_rx_len = 0;
+        }
+    }
+#else
+    (void)g_controller;
+#endif
 }
+
+#endif  // TWINFORGE_HOST_TEST

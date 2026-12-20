@@ -1,4 +1,4 @@
-"""FastAPI REST + WebSocket backend for TwinForge 3D (Spiral 3)."""
+"""FastAPI REST + WebSocket backend for TwinForge 3D (V1.6)."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from backend.hardware.serial_bridge import (
     DEFAULT_TIMEOUT_S,
     PySerialTransport,
     SerialHardwareBridge,
+    SerialRpcError,
     is_allowed_serial_port,
     list_serial_ports,
 )
@@ -28,12 +29,14 @@ from backend.models import (
     HardwareModeResponse,
     HardwareStatusResponse,
     HealthResponse,
+    ProfileId,
     ProfileInfo,
     ScanRequest,
+    SurfaceType,
     TelemetryFrame,
 )
 from backend.pipeline.exporter import export_glb, export_hull_stl, export_mjcf, export_urdf
-from backend.pipeline.orchestrator import run_mock_scan
+from backend.pipeline.orchestrator import TelemetryCallback, run_mock_scan, run_serial_scan
 
 
 def _get_cors_origins() -> List[str]:
@@ -52,7 +55,7 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title="TwinForge 3D Backend",
-    version="1.6.0-s3",
+    version="1.6.0",
     description="Real2Sim Physical Digital Twin Scanner API (Mock + ESP32-S3 Serial + OpenCV Flow + AI Inspector).",
     lifespan=_lifespan,
 )
@@ -229,17 +232,47 @@ async def get_profiles() -> List[ProfileInfo]:
     return list_profiles()
 
 
+async def _execute_scan(
+    *,
+    profile_id: ProfileId,
+    surface: SurfaceType,
+    seed: int,
+    telemetry_callback: Optional[TelemetryCallback] = None,
+    step_delay_s: float = 0.0,
+) -> DigitalTwinResult:
+    """Route scan execution to ESP32-S3 Serial orchestrator when connected, else Mock."""
+    if hardware_manager.mode == "serial" and hardware_manager.connected and hardware_manager.bridge is not None:
+        return await run_serial_scan(
+            bridge=hardware_manager.bridge,
+            profile_id=profile_id,
+            surface=surface,
+            seed=seed,
+            telemetry_callback=telemetry_callback,
+            step_delay_s=step_delay_s,
+        )
+    return await run_mock_scan(
+        profile_id=profile_id,
+        surface=surface,
+        seed=seed,
+        telemetry_callback=telemetry_callback,
+        step_delay_s=step_delay_s,
+    )
+
+
 @app.post("/api/scan/run", response_model=DigitalTwinResult)
 async def post_scan_run(request: ScanRequest) -> DigitalTwinResult:
     global _latest_twin
     async with _scan_lock:
-        result = await run_mock_scan(
-            profile_id=request.profile_id,
-            surface=request.surface,
-            seed=request.seed,
-            telemetry_callback=None,
-            step_delay_s=0.0,
-        )
+        try:
+            result = await _execute_scan(
+                profile_id=request.profile_id,
+                surface=request.surface,
+                seed=request.seed,
+                telemetry_callback=None,
+                step_delay_s=0.0,
+            )
+        except (SerialRpcError, TimeoutError) as exc:
+            raise HTTPException(status_code=503, detail=f"ESP32-S3 serial scan failed: {exc}") from exc
         _latest_twin = result
         return result
 
@@ -318,13 +351,19 @@ async def websocket_telemetry(websocket: WebSocket) -> None:
                     await ws_manager.broadcast_json(frame.model_dump())
 
                 async with _scan_lock:
-                    result = await run_mock_scan(
-                        profile_id=req.profile_id,
-                        surface=req.surface,
-                        seed=req.seed,
-                        telemetry_callback=_broadcast_frame,
-                        step_delay_s=0.015,
-                    )
+                    try:
+                        result = await _execute_scan(
+                            profile_id=req.profile_id,
+                            surface=req.surface,
+                            seed=req.seed,
+                            telemetry_callback=_broadcast_frame,
+                            step_delay_s=0.015,
+                        )
+                    except (SerialRpcError, TimeoutError) as exc:
+                        await websocket.send_json(
+                            {"type": "error", "message": f"ESP32-S3 serial scan failed: {exc}"}
+                        )
+                        continue
                     _latest_twin = result
                     await ws_manager.broadcast_json(
                         {

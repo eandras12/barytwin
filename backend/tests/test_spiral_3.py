@@ -159,7 +159,7 @@ def test_ac2_hardware_mode_endpoints_and_safe_fallback() -> None:
 
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
-    assert r_health.json() == {"status": "ok", "mode": "mock", "version": "1.6.0-s3"}
+    assert r_health.json() == {"status": "ok", "mode": "mock", "version": "1.6.0"}
 
     r_ports = client.get("/api/hardware/ports")
     assert r_ports.status_code == 200
