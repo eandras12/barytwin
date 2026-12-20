@@ -39,6 +39,7 @@ tags: [twinforge, moc, hub, status]
 - [[fablab-equipment-inventory]] — FabLab géppark leltár (Craftbot FLOW IDEX/XL, Formlabs Form 3B+, Rainbow RBL4060, Makeblock Laserbox, Brother BQ25/M280D, kéziszerszámok)
 - [[wiring-diagram]] — Teljes 12V/5V/3.3V táp-architektúra, 18-lábas ESP32-S3 bekötési táblázat, TMC2209/HX711 védelem és 5-lépéses füstmentes indítási teszt
 - [[procurement-bom-guide]] — Teljes beszerzési & rendelési útmutató (legolcsóbb külföldi + magyar árak, linkek, 3-kosaras stratégia szenzor-kompromisszum nélkül)
+- [[sze-pitch-onepager-and-outreach]] — SZE konzulens-shortlist (Dr. Monek Gergő Dávid, Dr. Ballagi Áron, Dr. Pozna Claudiu Radu), HSUP alumni stratégia, 1 oldalas pitch és küldésre kész e-mail sablonok
 
 ### 05 — Prompt Library
 - [[prompt-looping-template]] — Szabványos Stage A Prompt Looping sablon
