@@ -37,6 +37,7 @@ tags: [twinforge, moc, hub, status]
 ### 04 — Kutatás & Hardver Jegyzetek
 - [[hardware-and-sensor-notes]] — BOM, biztonságos ESP32-S3 GPIO kiosztás, 3× HX711 CoM és mágneses dipólus fizikai modell
 - [[fablab-equipment-inventory]] — FabLab géppark leltár (Craftbot FLOW IDEX/XL, Formlabs Form 3B+, Rainbow RBL4060, Makeblock Laserbox, Brother BQ25/M280D, kéziszerszámok)
+- [[wiring-diagram]] — Teljes 12V/5V/3.3V táp-architektúra, 18-lábas ESP32-S3 bekötési táblázat, TMC2209/HX711 védelem és 5-lépéses füstmentes indítási teszt
 
 ### 05 — Prompt Library
 - [[prompt-looping-template]] — Szabványos Stage A Prompt Looping sablon
