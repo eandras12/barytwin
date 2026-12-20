@@ -1,62 +1,129 @@
-# TwinForge 3D — FabLab Print, Laser & Assembly Guide (V1.6)
+# TwinForge 3D — Részletes, Laikusbarát 3D Nyomtatási, Lézervágási & Összeszerelési Útmutató
 
-All CAD exports live in `cad/exports/` and are generated parametrically from `cad/build_twinforge_cad.py` (Build123d + OpenCASCADE + ezdxf). Every 3D solid is **100% watertight**, **B-Rep valid (8/8)**, and **interference-free (0 collisions)**.
-
----
-
-## 1. FabLab Machine Assignment & Print Table
-
-| Part File (`.3mf` / `.stl` / `.step`) | Dimensions (mm) | Vol (cm³) | Target FabLab Machine | Material & Orientation | Supports |
-| :--- | :---: | :---: | :--- | :--- | :---: |
-| `01_base_frame` | `330 × 236 × 70` | `780` | **Craftbot FLOW IDEX** (`425×250×250`) | PETG, flat on bottom deck | None (or tree under trunnion bore) |
-| `02_tilt_cradle` | `176 × 166 × 32` | `226` | **Craftbot FLOW IDEX** (`425×250×250`) | PETG, flat on bottom face | None |
-| `03_loadcell_spider` | `140 × 162 × 18` | `104` | **Craftbot FLOW IDEX** (`425×250×250`) | PETG (4 walls, 35% gyroid for stiffness!) | None |
-| `04_turntable_platter` | `162 × 162 × 12` | `189` | **Craftbot FLOW IDEX** (`425×250×250`) | PETG/PLA, top face up | None |
-| `05_slip_insert_frame` | `150 × 150 × 3` | `53` | **Rainbow RBL4060 CO2 80W** (`05_slip_insert_laser_r12.dxf`) | **3 mm clear/matte Acrylic** (or print `.3mf` on Craftbot) | N/A (laser cut!) |
-| `06a_z_rail_tower` | `66 × 80 × 220` | `343` | **Craftbot FLOW XL** (`300×200×500`) | PETG, upright (prints in **ONE piece**!) | Tree/PVA under top cap |
-| `06b_mag_carriage` | `71 × 58 × 26` | `41` | **Craftbot FLOW IDEX** (or **Formlabs Form 3B+** SLA) | PETG (with PVA support under cantilever) or Tough Resin | Yes (cantilever arm) |
-| `07_led_ring_and_phone_mount` | `190 × 246 × 16` | `146` | **Craftbot FLOW IDEX** (`425×250×250`) | PETG/PLA, **flip upside-down** (top face on bed) | Minimal / None when flipped |
+> **Cél:** Ez az útmutató úgy lett megírva, hogy **akkor is hibátlanul meg tudd építeni a gépet**, ha most először használsz 3D nyomtatót vagy lézervágót a FabLabban. Minden lépés végén találsz egy **Ellenőrző pipát** — csak akkor lépj tovább, ha az rendben van!
 
 ---
 
-## 2. CraftWare Slicing Settings (Craftbot FLOW IDEX & FLOW XL)
-- **Nozzle:** `0.4 mm`
-- **Filament:** `1.75 mm` **PETG** (recommended for thermal stability near NEMA17 steppers and structural rigidity of the load-cell spider)
-- **Layer Height:** `0.20 mm` (`0.15 mm` for `06b_mag_carriage`)
-- **Walls / Perimeters:** `3` (`4` for `03_loadcell_spider` and `01_base_frame`)
-- **Top / Bottom Layers:** `5`
-- **Infill:** `25%` Gyroid (`35%` for `03_loadcell_spider` and `02_tilt_cradle`)
-- **Clearance Built-In:** `0.25 mm` radial clearance on all M3/M4 holes, `608ZZ` bearings, `8 mm` rods, `LM8UU` bearings, and slip-insert pocket.
-- **Input Format:** Load the `.3mf` (or `.stl`) files directly into **CraftWare**.
+## 0. Mielőtt bemész a FabLabba (Pendrive előkészítése)
+
+Másold fel egy **üres vagy tiszta pendrive-ra** a repó `cad/exports/` mappájából az alábbi fájlokat:
+
+### 3D Nyomtatáshoz (Craftbot FLOW IDEX & Craftbot FLOW XL — CraftWare programba):
+- `01_base_frame.3mf` *(Alapváz)*
+- `02_tilt_cradle.3mf` *(Billentő bölcső)*
+- `03_loadcell_spider.3mf` *(3-ágú mérőcella-tartó csillag)*
+- `04_turntable_platter.3mf` *(Forgóasztal korong)*
+- `06a_z_rail_tower.3mf` *(Magas Z-sín torony — ezt a **FLOW XL**-re visszük!)*
+- `06b_mag_carriage.3mf` *(Magnetométer kocsi)*
+- `07_led_ring_and_phone_mount.3mf` *(LED-gyűrű + telefontartó kar)*
+
+*(Tipp: ha a CraftWare valamiért nem szereti a `.3mf`-et, ugyanezek a fájlok `.stl` formátumban is ott vannak ugyanabban a mappában — az `.stl` 100%-ban ugyanaz a 3D modell!)*
+
+### Lézervágáshoz (Rainbow RBL4060 vagy Makeblock Laserbox):
+- `05_slip_insert_laser_r12.dxf` *(Rainbow RBL4060-hoz — ez az ajánlott!)*
+- `05_slip_insert_laser.svg` *(Makeblock Laserboxhoz vagy ha a Rainbow inkább SVG-t kér)*
 
 ---
 
-## 3. Rainbow RBL4060 / Makeblock Laserbox Guide (Slip Inserts)
-- **File:** `cad/exports/05_slip_insert_laser_r12.dxf` (or `05_slip_insert_laser.svg`)
-- **Layers:**
-  - `CUT_INNER` (Blue): Center registration pinhole (`Ø2 mm`) + perimeter finger-lift notch (`R7 mm`) — cut **first**.
-  - `CUT_OUTER` (Red): Outer `Ø150.0 mm` disc — cut **second**.
-- **Recommended Surfaces (cut 3 discs):**
-  1. `3 mm` Cast Acrylic (low friction baseline)
-  2. `3 mm` Acrylic/Plywood backing + glued `1 mm` Silicone Robot-Finger sheet
-  3. `3 mm` Acrylic/Plywood backing + Fabric sheet (hemmed neatly with the FabLab **Brother BQ25**!)
+## 1. RÉSZ — 3D Nyomtatás a FabLabban (Craftbot FLOW IDEX & FLOW XL)
+
+### Melyik gépre melyik alkatrész megy?
+A FabLabban kétféle nagy FDM nyomtató van. Így oszd szét őket, hogy gyorsan végezz és minden egyben beférjen:
+
+| Fájl | Melyik gép? | Méret (mm) | Hogyan feküdjön az asztalon? | Kell alátámasztás (Support)? |
+| :--- | :--- | :---: | :--- | :--- |
+| `01_base_frame.3mf` | **Craftbot FLOW IDEX** | `330 × 236 × 70` | **Lapjával lefelé** (a nagy sima alja érjen az asztalhoz) | **Nem kell** *(vagy csak „Touching buildplate” a kerek csapágylyukaknál)* |
+| `02_tilt_cradle.3mf` | **Craftbot FLOW IDEX** | `176 × 166 × 32` | **Lapjával lefelé** (a két fül felfelé nézzen) | **Nem kell** |
+| `03_loadcell_spider.3mf` | **Craftbot FLOW IDEX** | `140 × 162 × 18` | **Lapjával lefelé** (a 3 ág feküdjön az asztalon) | **Nem kell** |
+| `04_turntable_platter.3mf` | **Craftbot FLOW IDEX** | `162 × 162 × 12` | **Lapjával lefelé** (a süllyesztett tálca-oldal nézzen **felfelé**!) | **Nem kell** |
+| `06a_z_rail_tower.3mf` | **Craftbot FLOW XL** *(500 mm magas!)* | `66 × 80 × 220` | **Állítva** (a nagy talpával az asztalon — egyben kinyomtatja!) | **Igen** (a felső kalap alá — `Touching buildplate`) |
+| `06b_mag_carriage.3mf` | **Craftbot FLOW IDEX** *(vagy Formlabs 3B+)* | `71 × 58 × 26` | **Lapjával lefelé** (a 3 nagy kerek lyuk függőlegesen álljon!) | **Igen** (a kinyúló kar alá — IDEX-en **PVA oldható támasz** a legszebb!) |
+| `07_led_ring_and_phone_mount.3mf` | **Craftbot FLOW IDEX** | `190 × 246 × 16` | **FORDÍTSD FEJJEL LEFELÉ (180° X-forgatás)!** Így a sima teteje fekszik az asztalon! | **Nem kell** (ha fejjel lefelé fordítottad!) |
+
+### Mit jelentenek a CraftWare beállítások? (Pontosan ezeket írd be!)
+Amikor megnyitod a **CraftWare** programot a FabLab gépén, válaszd ki a nyomtatót (**Craftbot FLOW IDEX** vagy **FLOW XL**), az anyagot (**PETG** ajánlott, mert bírja a motorok melegét; ha nincs PETG, jó a **PLA** is, csak a motorok `Vref` áramát tartsd alacsonyan!), és ellenőrizd ezeket a számokat:
+
+- **Nozzle (Fúvóka):** `0.4 mm` *(ez van a gépekben)*
+- **Layer Height (Rétegmagasság):** `0.20 mm` *(jó egyensúly a gyorsaság és a pontosság között; a `06b_mag_carriage`-nál lehet `0.15 mm`)*
+- **Perimeters / Walls / Shell (Falszám):** `3` — kivéve a **`03_loadcell_spider`** és **`01_base_frame`** esetén, ott legyen **`4`**, hogy sziklaszilárd legyen és ne hajoljon meg a súly alatt!
+- **Top / Bottom Layers (Alsó/felső fedőréteg):** `5`
+- **Infill (Kitöltés):** `25%` (minta: **Gyroid** vagy **Grid**) — a **`03_loadcell_spider`** és **`02_tilt_cradle`** esetén **`35%`**!
+- **Brim (Karima az alja köré):** Kapcsold be (`5 mm`) a **`01_base_frame`** és **`06a_z_rail_tower`** esetén, hogy a sarkok biztosan ne váljanak fel nyomtatás közben!
+
+### Nyomtatás előtti 3 másodperces ellenőrzés (Soha ne hagyd ki!):
+- [ ] Kattints a **Slice (Szeletelés)** gombra, és nézd meg a **Preview (Előnézet)** képet!
+- [ ] A `07_led_ring_and_phone_mount` biztosan **fejjel lefelé** (sima felével lefelé) fekszik?
+- [ ] A `06a_z_rail_tower` biztosan a **Craftbot FLOW XL**-re (300×200×500 mm) van szeletelve?
+- [ ] Az első rétegnél (az első 5 percben) maradj a gép mellett: ha szépen, egyenletesen tapad az asztalra, akkor otthagyhatod!
 
 ---
 
-## 4. Mechanical Fasteners & Bearings BOM
-- `3×` **608ZZ** ball bearings (2× tilt trunnion posts + 1× Z-tower top T8 bearing)
-- `2×` **LM8UU** linear bearings (`Ø15 mm` OD, press-fit into `06b_mag_carriage`)
-- `2×` `Ø8 mm × 210 mm` smooth steel linear rods + `1×` `T8 × 210 mm` leadscrew & brass nut
-- `1×` `Ø8 mm × 200 mm` tilt trunnion shaft
-- `6×` `Ø6 × 2 mm` neodymium disc magnets (glue into `04_turntable_platter` pockets using Bosch PKP18E hot glue / CA glue — note: keep magnets > 50 mm away from MMC5983MA or run magnetic `TARE` after installation)
-- `12×` M3×10 mm bolts (NEMA17 steppers + IMU + endstops)
-- `16×` M4×16 mm bolts + nuts (load cells, Z-tower base, LED ring bridge, rubber feet)
+## 2. RÉSZ — Lézervágás a FabLabban (Rainbow RBL4060 — 80W CO2)
+
+A forgóasztalra kerülő **cserélhető csúszólapokat** (`Ø150 mm`) sokkal gyorsabb (kb. 1 perc!) és tökéletesen tükörsima **lézervágóval** kivágni `3 mm`-es akrilból, mint 3D nyomtatni.
+
+### Lépésről-lépésre a Rainbow RBL4060 lézervágón:
+1. Kérj a FabLabban **3 mm vastag akril (plexi) lapot** (min. `170 × 170 mm`, de ha mind a 3 csúszólap alapját kivágod egyszerre, akkor `500 × 170 mm`).
+2. Nyisd meg a `05_slip_insert_laser_r12.dxf` fájlt a lézervágó programjában (ha a Makeblock Laserboxot használod, akkor a `05_slip_insert_laser.svg`-t).
+3. **KRITIKUS MÉRET-ELLENŐRZÉS:** Mielőtt vágnál, nézd meg a programban a nagy kör méretét! Pontosan **`150.0 × 150.0 mm`** kell legyen! *(Ha `3810 mm`-t vagy `5.9 mm`-t ír, akkor a program inch-ben olvasta be — állítsd át milliméterre!)*
+4. **Vágási sorrend (Nagyon fontos!):**
+   - **1. KÉK réteg (`CUT_INNER`) — vágja ki ELŐSZÖR!** (Ez a középső 2 mm-es jelölőlyuk és a szélső kis ujj-bevágás.)
+   - **2. PIROS réteg (`CUT_OUTER`) — vágja ki MÁSODSZOR!** (Ez a külső `Ø150 mm`-es kör. Ha ezt vágná először, a korong elmozdulhatna, és ferde lenne a belső lyuk!)
+5. Állítsd be a géphez megadott **`3 mm akril vágás`** teljesítmény/sebesség profilt (kérd a FabLab kezelő segítségét az első vágásnál!), indítsd el az elszívót, csukd le a fedelet, és vágj ki **3 db** korongot!
+6. Vágás után várj 10 másodpercet (hogy az elszívó kiszívja a füstöt), vedd ki a korongokat, és **húzd le róluk a védőfóliát**.
+
+### A 3 cserélhető csúszólap elkészítése:
+- **1. korong (Akril):** Kész is! Töröld le alkoholos kendővel, hogy tiszta, tükörsima legyen.
+- **2. korong (Szilikon robotujj-felület):** Vágj ki egy `Ø148 mm`-es kört vékony (`1 mm`) szilikon sütőlapból, és ragaszd fel az egyik akril korong tetejére (kétoldalas ragasztószalaggal vagy vékonyan elkent ragasztóval, buborékmentesen!).
+- **3. korong (Szövet felület):** Vágj ki egy `Ø160 mm`-es kört pamut/vászon szövetből, a **Brother BQ25** varrógépen egy gyors overlock/cikk-cakk öltéssel szegd el a szélét, hogy ne foszoljon, majd feszítsd rá és ragaszd a 3. akril korong hátoldalára a **Bosch PKP18E** ragasztópisztollyal!
+
+- [ ] **Ellenőrzés:** Mindhárom `Ø150 mm`-es korong simán, szorulás nélkül becsúszik a kinyomtatott `04_turntable_platter` tálcájába?
 
 ---
 
-## 5. Step-by-Step Assembly
-1. **Base & Tilt Axis:** Press `2× 608ZZ` bearings into `01_base_frame` trunnion posts. Mount the tilt NEMA17 stepper on the outer `+Y` bracket, seat the ESP32-S3-DevKitC + 3× TMC2209 drivers into the `-X` bay, and bolt the Tilt Home endstop onto the `-X` boss.
-2. **Tilt Cradle & IMU:** Insert `02_tilt_cradle` between the trunnion posts and slide the `Ø8 mm` shaft through both bearings. Mount the **LSM6DSO** IMU flat inside the `+X` pocket (align X/Y axes with the cradle!).
-3. **3× Load Cells & Turntable:** Bolt `03_loadcell_spider` to `02_tilt_cradle`, mount the 3× 1 kg HX711 load cells at `0°, 120°, 240°` (`R = 75.0 mm`), mount the central NEMA17 turntable motor, and fasten `04_turntable_platter` on top. Drop the laser-cut `05_slip_insert_frame` into the recessed pocket.
-4. **Z-Rail Magnetic X-Ray Tower:** Press `2× LM8UU` bearings and the T8 brass nut into `06b_mag_carriage`, mount the **MMC5983MA** magnetometer in the cantilever tip pocket (verifying `R_s = 95.0 mm` from turntable center using **non-magnetic nylon M2.5/M3 screws**!), assemble onto `06a_z_rail_tower` with the T8 leadscrew & 8 mm rods, and bolt the tower onto the `+X` deck of `01_base_frame`.
-5. **LED Ring & Smartphone Arm:** Bolt `07_led_ring_and_phone_mount` onto the top cap of `06a_z_rail_tower`, snap in the WS2812B LED ring + linear polarizing film, and mount your smartphone in the `-Y` clamp.
+## 3. RÉSZ — Utómunka & Mechanikai Összeszerelés (Lépésről-lépésre)
+
+### Mielőtt csavaroznál — gyors utómunka (5 perc):
+- Szedd le a 3D nyomtatott alátámasztásokat (csípőfogóval / kézzel; ha PVA támaszt használtál az IDEX-en, áztasd langyos vízbe 30 percre, amíg teljesen feloldódik!).
+- Ha valamelyik csavarlyukba vagy csapágyfészekbe egy kis műanyag sorja lóg, a FabLab **tűreszelőjével** vagy **Dremel** csiszolójával óvatosan tisztítsd ki. **Ne erőltesd be a csapágyat kalapáccsal**, mert elrepedhet a nyomat — finoman, kézzel vagy satuval/szorítóval nyomd a helyére!
+
+---
+
+### 1. Lépés: Alapváz (`01_base_frame`) előkészítése
+1. Nyomj be **2 db `608ZZ` csapágyat** az alapváz két oldalán álló torony nagy kerek lyukaiba.
+2. Csavarozd fel a **Billentő NEMA17 motort** a külső oldali motortartó lemezre **4 db `M3×10 mm`** csavarral.
+3. Csavarozd fel a **Billentés Home végálláskapcsolót** a `-X` oldali kis bakra **2 db `M2.5 / M3`** csavarral (vagy kis darab ragasztóval rögzítsd stabilan).
+4. Alul a 4 sarokba tekerj `M4` csavarokat / ragassz 4 kis gumilábat, hogy ne csúszkáljon az asztalon.
+- [ ] **Ellenőrzés:** A két `608ZZ` csapágy stabilan ül, nem esik ki, és a belső gyűrűje szabadon forog.
+
+### 2. Lépés: Billentő Bölcső (`02_tilt_cradle`) & IMU beszerelése
+1. Helyezd a **LSM6DSO** (vagy **MPU6050**) gyorsulásmérő modult laposan a bölcső `+X` oldalán lévő téglalap alakú zsebbe. Rögzítsd `M3` csavarral vagy kétoldalas szivacsos ragasztóval — **fontos, hogy párhuzamos legyen a bölcső élével és ne billegjen!**
+2. Tedd be a bölcsőt az alapváz két csapágytornya közé, és dugd át a **`Ø8 mm × 200 mm` acéltengelyt** az egyik csapágyon → bölcső fülén → másik csapágyon keresztül.
+- [ ] **Ellenőrzés:** A bölcső simán, akadás nélkül tud billenni $0^\circ$ és $40^\circ$ között, és $0^\circ$-nál (vízszintesen) pontosan megnyomja a billentés végálláskapcsolót!
+
+### 3. Lépés: 3× Mérőcella (`03_loadcell_spider`) & Forgóasztal (`04_turntable_platter`)
+> ⚠️ **KRITIKUS SZABÁLY A MÉRŐCELLÁKNÁL!**
+> Nézd meg a 3 db alumínium mérőcella oldalát: mindegyiken van egy **kis gravírozott nyíl** és az `1 kg` felirat.
+> - A **nyílnak LEFELÉ** (a föld felé) kell mutatnia!
+> - A mérőcella egyik vége (a vezeték felőli) a **`03_loadcell_spider`** csillaghoz csavarozódik, a másik vége (a nyíl alatti) a **`04_turntable_platter`** forgóasztalhoz — és a **két alkatrész közt maradnia kell ~2–3 mm légrésnek**, hogy a mérőcella szabadon tudjon hajlani! (Használj 2-2 alátétet távtartónak, ha hozzáérne!)
+
+1. Csavarozd a **Forgató NEMA17 motort** a `03_loadcell_spider` közepébe **4 db `M3×10 mm`** csavarral.
+2. Csavarozd a `03_loadcell_spider`-t a `02_tilt_cradle` tetejére **3 db `M4×16 mm`** csavarral.
+3. Szereld fel a **3 db `1 kg` mérőcellát** a 3 ágra (`0°, 120°, 240°`, pontosan `R = 75.0 mm` sugáron!), majd csavarozd rá a **`04_turntable_platter`** forgóasztalt.
+4. Ragaszd be a **6 db `Ø6×2 mm` neodímium mágnest** a forgóasztal 6 kis kerek zsebébe (mindegyik ugyanazzal a pólussal felfelé, pillanatragasztóval).
+- [ ] **Ellenőrzés:** Ha az ujjaddal megnyomod a forgóasztal szélét, érzed, hogy csak a 3 mérőcella tartja, sehol nem ér le a műanyaghoz!
+
+### 4. Lépés: Z-sín Mágneses Röntgen Torony (`06a_z_rail_tower` + `06b_mag_carriage`)
+1. Nyomj be **2 db `LM8UU` lineáris csapágyat** a `06b_mag_carriage` két szélső kerek lyukába, és csavarozd rá középre a **T8 réz anyát**.
+2. **FONTOS (MÁGNESES HIGIÉNIA!):** Helyezd az **MMC5983MA magnetométer** panelt a `06b_mag_carriage` kinyúló karjának végén lévő zsebbe, és rögzítsd **KIZÁRÓLAG MŰANYAG (NYLON) CSAVARRAL** vagy egy pötty meleg ragasztóval! *(Acélcsavar meghamisítaná a mágneses mérést!)*
+3. Szereld alulra a Z-tengely motorját, tedd rá az **`5×8 mm` kuplungot**, fűzd be a **T8 menetes orsót** és a **2 db `Ø8 mm × 210 mm` sima acélrudat** a `06b_mag_carriage`-on keresztül a torony felső `608ZZ` csapágyába.
+4. Rögzítsd a Z-Home végálláskapcsolót a torony aljára úgy, hogy a kocsi alsó végállásban megnyomja.
+5. Csavarozd fel a kész tornyot a `01_base_frame` `+X` oldalára **4 db `M4×16 mm`** csavarral.
+- [ ] **Ellenőrzés:** Kézzel megforgatva a T8 orsót, a magnetométer-kocsi simán, akadás nélkül jár fel-le, és a szenzor pontosan `~14 mm`-re áll a forgóasztal szélétől (`R_s = 95 mm` a középponttól)!
+
+### 5. Lépés: LED-gyűrű & Telefontartó (`07_led_ring_and_phone_mount`)
+1. Csavarozd fel a `07_led_ring_and_phone_mount`-ot a Z-torony tetejére **2 db `M4×16 mm`** csavarral.
+2. Ragassz egy kör alakú **lineáris polarizációs fóliát** a `WS2812B` LED-gyűrű aljára, és pattintsd/ragaszd be a gyűrűt a házba.
+3. Vágj egy kis `20×20 mm`-es négyzetet a polarizációs fóliából, és tedd a telefonod kamerája elé **90°-kal elforgatva** a LED-gyűrű fóliájához képest! *(Teszt: nézz át rajta a LED felé, és forgasd addig a kis négyzetet, amíg a LED fénye a legsötétebbnek tűnik — ekkor tökéletes a kereszt-polarizáció, eltűnnek a csillogások!)*
+
+**Gratulálok — a teljes mechanika készen áll!** Következő lépés az elektronika összekötése: nyisd meg a `docs/vault/04-Research-and-Discovery/wiring-diagram.md` útmutatót!

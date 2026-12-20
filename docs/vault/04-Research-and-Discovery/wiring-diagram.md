@@ -1,91 +1,153 @@
 ---
-title: "TwinForge 3D — Elektronikai Bekötési Rajz & Táp-architektúra"
+title: "TwinForge 3D — Laikusbarát Elektronikai Bekötési & Indítási Útmutató"
 status: active
 last_updated: 2026-12-20
-tags: [twinforge, hardware, wiring, esp32-s3, power, tmc2209, hx711]
+tags: [twinforge, hardware, wiring, esp32-s3, power, tmc2209, hx711, beginner-guide]
 ---
 
-# TwinForge 3D — Elektronikai Bekötési Rajz & Táp-architektúra
+# TwinForge 3D — Laikusbarát Elektronikai Bekötési & Füstmentes Indítási Útmutató
 
-Vissza: [[00-MOC-Project-Hub]] | Szenzor & Fizika: [[hardware-and-sensor-notes]] | FabLab Géppark: [[fablab-equipment-inventory]]
+Vissza: [[00-MOC-Project-Hub]] | Nyomtatási útmutató: `cad/PRINT_AND_ASSEMBLY_GUIDE.md` | FabLab: [[fablab-equipment-inventory]]
 
-Ez az útmutató a teljes **TwinForge 3D (V1.6)** elektronika füstmentes összekötéséhez készült, 1:1 összhangban a `firmware/include/protocol_contract.h` fájllal.
+> **Cél:** Ez az útmutató lépésről-lépésre, teljesen közérthetően mutatja meg, melyik vezetéket hová dugd, hogy **100% biztosan ne süss meg egyetlen alkatrészt sem**, akkor sem, ha most először szerelsz össze ESP32-t vagy léptetőmotort!
 
 ---
 
-## 1. Tápellátási & Busz-architektúra (3 feszültségszint: 12V / 5V / 3.3V)
+## 0. Kétperces Alapszótár (Hogy minden feliratot érts!)
+
+- **`GND` (Ground / Föld / Fekete vezeték):** A „mínusz” (`-`). **Minden egyes modul `GND` lábát össze kell kötni egymással**, különben nem értenek szót egymással az áramkörök!
+- **`12V` (Motor-táp):** Erős áram, **CSAK** a 3 db `TMC2209` motorvezérlő **`VMOT`** lábára és az `LM2596` átalakító **`IN+`** bemenetére mehet! Soha ne érintsen ESP32-t vagy szenzort!
+- **`5V` (Közepes táp):** Az `LM2596` átalakító **`OUT+`** kimenete. Ebből kap áramot az **ESP32-S3 (`5V` vagy `VIN` láb)** és a **WS2812B LED-gyűrű (`5V` láb)**.
+- **`3.3V` (Szenzor-táp):** Az ESP32-S3 saját **`3V3`** kimenete. Ebből kap áramot az **összes szenzor** (3× `HX711`, `IMU`, `MMC5983MA`) és a 3× `TMC2209` logikai része (`VIO`).
+- **Elektrolit kondenzátor polaritása (100 µF / 25V):** A kis henger egyik oldalán van egy **fehér/szürke sáv mínusz (`-`) jelekkel** és ott rövidebb a lába. **A mínusz (`-`) sávos láb MINDIG a `GND`-re megy**, a másik a `+12V` (`VMOT`)-ra!
+
+---
+
+## ⚠️ AZ 5 LEGGYAKORIBB HIBA, AMI TÖNKRETESZI AZ ALKATRÉSZEKET (OLVASD EL ELŐRE!)
+
+> [!CAUTION]
+> 1. **Soha ne adj 5V-ot a HX711-nek!** A HX711 `VCC` lábát **CSAK `3.3V`-ra** kösd! Ha 5V-ra kötöd, 5V-os jelet küld az ESP32-S3-nak, ami tönkreteheti az ESP32-t!
+> 2. **Az `LM2596` átalakítót MINDIG ÜRESEN állítsd be `5.00 V`-ra!** Gyárilag sokszor `10–11 V`-ra van tekerve. Ha rádugod az ESP32-t beállítás előtt, azonnal leég!
+> 3. **Soha ne húzd ki és ne dugd be a motorok vezetékét, miközben a 12V be van kapcsolva!** A `TMC2209` azonnal zárlatos lesz tőle! Előbb mindig húzd ki a 12V tápegységet a konnektorból!
+> 4. **Ne dugd be fordítva a `TMC2209` modult!** Ne a potméter helyét nézd (gyártónként eltérő!), hanem a panel alján/tetején lévő pici feliratokat: **`VMOT`**, **`GND`**, **`EN`**, **`STEP`**, **`DIR`**, **`VIO`**!
+> 5. **Ne tegyél acélcsavart az MMC5983MA magnetométer mellé**, és a `100 µF` kondenzátor `-` sávja mindig a `GND`-n legyen!
+
+---
+
+## 1. Áttekintő Tápellátási Rajz
 
 ```mermaid
 flowchart LR
-    PSU["12V 5A (60W) Tápegység"] --> CAP["3x 100uF/25V Kondenzátor"]
-    CAP --> TMC_VMOT["3x TMC2209 VMOT (Motor táp 12V)"]
-    PSU --> BUCK["LM2596 Buck Konverter (12V -> 5.0V)"]
-    BUCK --> ESP5V["ESP32-S3-DevKitC 5V / VIN"]
-    BUCK --> LED5V["WS2812B LED Gyűrű 5V (+ 470 Ohm adat-ellenállás)"]
-    ESP5V --> ESP3V3["ESP32-S3 3.3V kimenet"]
-    ESP3V3 --> TMC_VIO["3x TMC2209 VIO (3.3V logika)"]
+    PSU["12V 5A (60W) Tápegység"] --> CAP["3x 100uF/25V Kondenzátor (- csík a GND-re!)"]
+    CAP --> TMC_VMOT["3x TMC2209 VMOT (12V motor táp)"]
+    PSU --> BUCK["LM2596 átalakító (előre 5.00V-ra beállítva!)"]
+    BUCK --> ESP5V["ESP32-S3 5V / VIN láb"]
+    BUCK --> LED5V["WS2812B LED Gyűrű 5V"]
+    ESP5V --> ESP3V3["ESP32-S3 3V3 láb (3.3V kimenet)"]
+    ESP3V3 --> TMC_VIO["3x TMC2209 VIO (3.3V)"]
     ESP3V3 --> HX3V3["3x HX711 VCC (SZIGORÚAN 3.3V!)"]
-    ESP3V3 --> IMU3V3["LSM6DSO / MPU6050 IMU (I2C Bus 0)"]
-    ESP3V3 --> MAG3V3["MMC5983MA Magnetométer (I2C Bus 1)"]
-    ESP3V3 --> END["2x Endstop (INPUT_PULLUP -> GND)"]
+    ESP3V3 --> IMU3V3["LSM6DSO / MPU6050 IMU (3.3V)"]
+    ESP3V3 --> MAG3V3["MMC5983MA Magnetométer (3.3V)"]
+    ESP3V3 --> END["2x Végálláskapcsoló (GPIO -> GND)"]
 ```
 
-> [!CAUTION]
-> **Közös GND (Földelés):** A 12V tápegység `GND`, az `LM2596` `GND`, az `ESP32-S3` `GND`, mindhárom `TMC2209` `GND`, mindhárom `HX711` `GND`, az `IMU`, a `Magnetométer` és a `WS2812B` `GND` lábainak **egy közös csillagpontban** kell találkozniuk!
+---
+
+## 2. Lépésről-lépésre Bekötési Forgatókönyv (6 Biztonságos Szakasz)
+
+**Kezdés előtt:** A 12V tápegység és az USB-C kábel **LEGYEN KIHÚZVA**! Mindent áramtalanítva köss össze!
+
+### 1. SZAKASZ — A 12V → 5.00V tápegység beállítása (Még semmi más nincs rákötve!)
+1. Kösd a **12V 5A tápegység** `+` (piros) vezetékét az **`LM2596`** modul **`IN+`** bemenetére, a `-` (fekete) vezetékét pedig az **`IN-`** bemenetére.
+2. Állítsd a multimétert **egyenfeszültség mérésre (`DC V` / `20V` állás)**.
+3. Dugd be a 12V tápot a konnektorba, és érintsd a multiméter piros tüskéjét az `LM2596` **`OUT+`**, a feketét az **`OUT-`** pontjára.
+4. Egy kis csavarhúzóval tekerd a kék dobozon lévő kis sárgaréz csavart (akár 10–15 fordulatot is kellhet!), amíg a multiméter pontosan **`5.00 V`**-ot (4.95–5.05 V) nem mutat!
+5. **Húzd ki a 12V tápot a konnektorból!**
+- [ ] **Ellenőrzés:** A multiméter `5.00 V`-ot mutatott az `OUT+`/`OUT-` lábakon, és a 12V táp most ki van húzva!
 
 ---
 
-## 2. Teljes ESP32-S3 GPIO Bekötési Táblázat (18 biztonságos láb)
+### 2. SZAKASZ — A 3 db Mérőcella és a 3 db HX711 bekötése
+Először kösd be mindhárom mérőcellát a saját `HX711` moduljának **bal oldalára**:
+- Mérőcella **Piros** → HX711 **`E+`**
+- Mérőcella **Fekete** → HX711 **`E-`**
+- Mérőcella **Fehér** → HX711 **`A-`**
+- Mérőcella **Zöld** → HX711 **`A+`**
 
-*(Minden strapping [0, 3, 45, 46], natív USB [19, 20], Octal PSRAM/Flash [26–37] és nem létező [22–25] láb elkerülve.)*
+Ezután kösd össze a 3 db `HX711` **jobb oldalát** az **ESP32-S3**-mal:
+- Mindhárom HX711 **`VCC`** → ESP32-S3 **`3V3`** *(NEM 5V!)*
+- Mindhárom HX711 **`GND`** → ESP32-S3 **`GND`**
+- Mindhárom HX711 **`SCK`** (közösen elágaztatva!) → ESP32-S3 **`GPIO 12`**
+- **1. HX711** (0°-os mérőcella) **`DT` / `DOUT`** → ESP32-S3 **`GPIO 13`**
+- **2. HX711** (120°-os mérőcella) **`DT` / `DOUT`** → ESP32-S3 **`GPIO 14`**
+- **3. HX711** (240°-os mérőcella) **`DT` / `DOUT`** → ESP32-S3 **`GPIO 15`**
 
-| ESP32-S3 Láb | Modul / Funkció | Modul láb | Tápellátás | Ajánlott vezetékszín / Megjegyzés |
-| :---: | :--- | :---: | :---: | :--- |
-| **`GPIO 8`** | **I2C Bus 0 — Asztal IMU** (LSM6DSO / MPU6050) | `SDA` | `3.3V` | Kék — LSM6DSO cím `0x6A` (MPU6050: `0x68`) |
-| **`GPIO 9`** | **I2C Bus 0 — Asztal IMU** (LSM6DSO / MPU6050) | `SCL` | `3.3V` | Sárga — 400 kHz Fast Mode I2C |
-| **`GPIO 10`** | **I2C Bus 1 — Z-sín Magnetométer** (MMC5983MA) | `SDA` | `3.3V` | Zöld — **csavart érpár** a Z-kocsihoz, cím `0x30` |
-| **`GPIO 11`** | **I2C Bus 1 — Z-sín Magnetométer** (MMC5983MA) | `SCL` | `3.3V` | Fehér — **nylon csavarral** rögzítsd a szenzort! |
-| **`GPIO 12`** | **3× HX711 (Közös órajel)** | `SCK` (mind a 3!) | `3.3V` | Narancs — elágaztatva mindhárom HX711 `SCK`-jára |
-| **`GPIO 13`** | **HX711 #1 (0°-os mérőcella)** | `DOUT` | `3.3V` | Lila — 0° irány (+X tengely) |
-| **`GPIO 14`** | **HX711 #2 (120°-os mérőcella)** | `DOUT` | `3.3V` | Szürke — 120° irány |
-| **`GPIO 15`** | **HX711 #3 (240°-os mérőcella)** | `DOUT` | `3.3V` | Barna — 240° irány |
-| **`GPIO 16`** | **Stepper 1 (Forgatás 360°) — TMC2209** | `STEP` | `VIO=3.3V, VMOT=12V` | `MS1=HIGH, MS2=HIGH` → **1/16 microstep** |
-| **`GPIO 17`** | **Stepper 1 (Forgatás 360°) — TMC2209** | `DIR` | `VIO=3.3V, VMOT=12V` | Forgásirány (szoftverben fordítható) |
-| **`GPIO 18`** | **Stepper 2 (Billentés 0–40°) — TMC2209** | `STEP` | `VIO=3.3V, VMOT=12V` | `MS1=HIGH, MS2=HIGH` → **1/16 microstep** |
-| **`GPIO 21`** | **Stepper 2 (Billentés 0–40°) — TMC2209** | `DIR` | `VIO=3.3V, VMOT=12V` | Billentésirány |
-| **`GPIO 38`** | **Stepper 3 (Z-sín) — TMC2209** | `STEP` | `VIO=3.3V, VMOT=12V` | ⚠️ *DevKitC-1 v1.1-en ellenőrizd, nincs-e RGB LED jumperen!* |
-| **`GPIO 39`** | **Stepper 3 (Z-sín) — TMC2209** | `DIR` | `VIO=3.3V, VMOT=12V` | Z-sín irány |
-| **`GPIO 40`** | **Közös Stepper `ENABLE` (mind a 3 TMC2209)** | `EN` | `3.3V` | **Aktív-LOW!** `HIGH` = motorok azonnali tiltása (`STOP`) |
-| **`GPIO 4`** | **Billentés Home Endstop ($0^\circ$)** | `NO` / `COM` | `GND` | Belső `INPUT_PULLUP` — megnyomva `GND`-re húzza (`LOW`) |
-| **`GPIO 5`** | **Z-sín Home Endstop ($z = 0$)** | `NO` / `COM` | `GND` | Belső `INPUT_PULLUP` — megnyomva `GND`-re húzza (`LOW`) |
-| **`GPIO 6`** | **WS2812B LED Gyűrű** | `DIN` | `5.0V` | **330–470 Ω soros ellenállás** az adatvezetékbe! |
+- [ ] **Ellenőrzés:** Mindhárom HX711 `VCC` lába biztosan a **`3V3`** sínre megy, nem az 5V-ra!
 
 ---
 
-## 3. Mérőcella (YZC-131-SCL-1) → HX711 Színkódok
-Mindhárom 1 kg-os mérőcellánál az alábbi szabványos 4-vezetékes bekötés érvényes:
-- **Piros (`E+`)** → HX711 `E+` (Excitation +)
-- **Fekete (`E-`)** → HX711 `E-` (Excitation -)
-- **Fehér (`A-`)** → HX711 `A-` (Signal -)
-- **Zöld (`A+`)** → HX711 `A+` (Signal +)
+### 3. SZAKASZ — Az IMU (Dőlésmérő) és az MMC5983MA (Magnetométer) bekötése
+Mindkettő 4-vezetékes I2C szenzor, külön-külön buszon, hogy ne zavarják egymást:
 
-> [!IMPORTANT]
-> **HX711 3.3V szabály:** Az ESP32-S3 GPIO lábai **NEM 5V-toleránsak!** A HX711 modulok `VCC` lábát **szigorúan 3.3V-ra** kösd (ha a modulon külön `VDD` és `VCC` van, mindkettőt 3.3V-ra), különben tönkremehet az ESP32-S3!
+**Asztal Dőlésmérő (`LSM6DSO` vagy olcsóbb `MPU6050 / GY-521`):**
+- `VCC` → ESP32-S3 **`3V3`**
+- `GND` → ESP32-S3 **`GND`**
+- `SDA` → ESP32-S3 **`GPIO 8`**
+- `SCL` → ESP32-S3 **`GPIO 9`**
 
----
+**Z-sín Magnetométer (`MMC5983MA`):** *(A 4 vezetéket finoman csavard össze egymással, hogy ne szedjen össze mágneses zajt!)*
+- `VCC` / `3V3` → ESP32-S3 **`3V3`**
+- `GND` → ESP32-S3 **`GND`**
+- `SDA` → ESP32-S3 **`GPIO 10`**
+- `SCL` → ESP32-S3 **`GPIO 11`**
 
-## 4. TMC2209 Driver Kötelező Védelmi Szabályok
-1. **100 µF / 25V elektrolit kondenzátor** minden egyes TMC2209 `VMOT` és `GND` lába közé, a driverhez a lehető legközelebb (megfogja az induktív feszültségtüskéket).
-2. **Soha ne húzd le vagy dugd rá a NEMA17 motorkábelt bekapcsolt 12V-nál** — a TMC2209 azonnal elég!
-3. **Áramkorlát (`Vref`) beállítása multiméterrel:**
-   - A TMC2209 potméter csavarja és `GND` között mérve állítsd be **`Vref ≈ 0.75 – 0.85 V`** értékre (~0.8 A RMS). Ez bőven elég nyomatékot ad a billentéshez/forgatáshoz, de a NEMA17 motorok csak langyosak maradnak (~40–45 °C), így **nem lágyítják meg a PETG konzolokat**!
-4. **Microstep (1/16):** Kösd a `MS1` és `MS2` lábakat `3.3V`-ra (`VIO`), hogy egyezzen a `firmware/include/motion.h` lépésszám-konstansaival!
+- [ ] **Ellenőrzés:** Az IMU a `8/9`-en, a magnetométer a `10/11`-en van, mindkettő `3V3`-ról megy!
 
 ---
 
-## 5. Első Bekapcsolás — 5 Lépéses „Füstmentes” Teszt (Smoke Test)
-1. **Áramtalanított szakadásvizsgálat:** Multiméterrel ellenőrizd, hogy nincs zárlat a `12V–GND`, `5V–GND` és `3.3V–GND` ágak között.
-2. **LM2596 5.0V beállítása ÜRESEN:** Mielőtt az ESP32-S3-at rádugnád, adj 12V-ot az `LM2596`-ra, és tekerd a potméterét pontosan **`5.00 V`**-ra!
-3. **Csak USB teszt (12V KIKAPCSOLVA):** Dugd be az ESP32-S3-at USB-C-n a Mac-be, flasheld a firmware-t, és a soros monitoron (`921600 baud`) küldj egy `{"seq":1,"cmd":"READ_SENSORS"}` parancsot. Ellenőrizd, hogy a 3× HX711, az IMU és az MMC5983MA válaszol, és az endstopok ujjra `true`-ra váltanak!
-4. **12V motor-teszt + `Vref`:** Kapcsold be a 12V-ot (motorok csatlakoztatva, `Vref` beállítva), küldj `{"seq":2,"cmd":"HOME"}` parancsot — ujjal nyomd meg az endstopot, és győződj meg róla, hogy a motor azonnal megáll!
-5. **Web UI csatlakozás:** Indítsd el a `./scripts/dev.sh`-t, válassz `ESP32 SERIAL` módot a jobb oldali panelen, csatlakozz a `/dev/cu.usbmodem...` portra, és futtasd az első élő szkennelést!
+### 4. SZAKASZ — A 2 db Végálláskapcsoló és a WS2812B LED-gyűrű
+**Végálláskapcsolók (Endstopok):** *(A mikrokapcsolón lévő 3 lábból a `C` / `COM` és az `NO` lábat használd — amelyik megnyomva zár!)*
+- **Billentés Home (0°):** egyik láb → ESP32-S3 **`GPIO 4`**, másik láb → **`GND`**
+- **Z-sín Home (z=0):** egyik láb → ESP32-S3 **`GPIO 5`**, másik láb → **`GND`**
+
+**WS2812B LED-gyűrű:**
+- LED **`5V`** → `LM2596` **`OUT+` (5.00V)** *(NE az ESP32 3.3V-járól!)*
+- LED **`GND`** → Közös **`GND`**
+- LED **`DIN`** (Data IN — figyelj a kis nyílra a gyűrűn, a bemenetre kösd!) → egy **330–470 Ω ellenálláson** keresztül az ESP32-S3 **`GPIO 6`** lábára!
+
+---
+
+### 5. SZAKASZ — A 3 db TMC2209 Motorvezérlő és a NEMA17 Motorok
+Mindhárom `TMC2209` driveren ezek a lábak **azonosak**:
+- **`VMOT`** → `12V` tápegység `+` ága
+- **`GND`** (a `VMOT` melletti) → Közös **`GND`**
+- **1 db `100 µF / 25V` kondenzátor** közvetlenül a `VMOT` (`+`) és `GND` (`-` fehér csík!) közé mindhárom drivernél!
+- **`VIO`** → ESP32-S3 **`3V3`**
+- **`GND`** (a `VIO` melletti) → Közös **`GND`**
+- **`MS1` és `MS2`** → kösd össze a **`3V3` (`VIO`)**-val (ez állítja be a halk **1/16 microstep** módot!)
+- **`EN` (Enable)** → mindhárom driveren közösen az ESP32-S3 **`GPIO 40`** lábára!
+
+Az egyes motorok egyedi `STEP` és `DIR` lábai:
+| Motor | TMC2209 `STEP` | TMC2209 `DIR` | Megjegyzés |
+| :--- | :---: | :---: | :--- |
+| **1. Forgatás (360°)** | **`GPIO 16`** | **`GPIO 17`** | A `03_loadcell_spider` közepében lévő NEMA17 |
+| **2. Billentés (0–40°)** | **`GPIO 18`** | **`GPIO 21`** | Az alapváz oldalán lévő NEMA17 |
+| **3. Z-sín (Mágneses)** | **`GPIO 38`** | **`GPIO 39`** | ⚠️ *Ha az ESP32-S3 DevKitC-1 v1.1 RGB LED-je villog motorozáskor, szólj és átírjuk `GPIO 41`-re!* |
+
+**NEMA17 motor csatlakoztatása (`1A, 1B, 2A, 2B`):**
+- A NEMA17 motoron 4 vezeték (2 tekercs) van. Multiméterrel sípolós állásban keresd meg a két összetartozó párt (amelyik kettő sípol egymással, az az 1. tekercs → megy `1A`-ra és `1B`-re; a másik kettő a 2. tekercs → megy `2A`-ra és `2B`-re). *(Ha fordítva forog a motor, áramtalanítva csak fordítsd meg a 4-es csatlakozót 180°-kal!)*
+
+**TMC2209 áramkorlát (`Vref`) beállítása (1 perc / driver):**
+- Amikor a 3.3V/5V és 12V már rajta van (de a motorok állnak!), mérd meg a multiméterrel (`DC V 2V` állás) a fekete tüskével a **`GND`**-n, a pirossal pedig óvatosan a TMC2209 **kis fém potméter csavarjához** érintve a feszültséget.
+- Tekerd óvatosan (kerámia vagy szigetelt kis csavarhúzóval!), amíg **`0.75 – 0.85 V`** nem lesz! Így erősek a motorok, de nem melegszenek túl és nem olvasztják meg a 3D-nyomtatott PETG tartót.
+
+---
+
+### 6. SZAKASZ — Az 5-Lépéses Füstmentes Első Bekapcsolás!
+
+Kövesd szigorúan ezt a sorrendet:
+- [ ] **1. Szakadásvizsgálat (Áram NÉLKÜL!):** Multiméter sípolós állásban érintsd össze a `12V`–`GND`, `5V`–`GND` és `3.3V`–`GND` pontokat. **NEM szabad folyamatosan sípolnia!** *(Egy pici pillanatnyi csippanás a kondenzátorok töltődése miatt normális, de folyamatos sípolás = zárlat → keresd meg, mielőtt áramot adsz rá!)*
+- [ ] **2. Csak USB-C (12V tápegység még KIHÚZVA!):** Dugd össze az ESP32-S3-at a Mac-eddel USB-C kábellel. Az ESP32 kék/piros LED-je kigyullad, semmi nem forrósodik.
+- [ ] **3. Szenzor-teszt USB-n:** Nyisd meg a soros monitort (`921600 baud`), és küldd el: `{"seq":1,"cmd":"READ_SENSORS"}`. Ellenőrizd, hogy jön vissza JSON válasz, és ha ujjal megnyomod az endstopokat, `true`-ra váltanak!
+- [ ] **4. 12V bekapcsolása & `HOME` ujj-teszt:** Ellenőrizd, hogy mindhárom motor be van dugva, dugd be a 12V-ot, majd küldd el a `{"seq":2,"cmd":"HOME"}` parancsot! Először **ujjal nyomd meg az endstopot**, hogy lásd, a motor azonnal megáll!
+- [ ] **5. TwinForge 3D Web UI indítása:** Futtasd a terminálban a `./scripts/dev.sh` parancsot, nyisd meg a `http://127.0.0.1:5173/` oldalt, a jobb oldali panelen válts **`ESP32 SERIAL`** módra, válaszd ki a `/dev/cu.usbmodem...` portot, kattints a **`Connect`** gombra, és kész is a saját Real2Sim Fizikai Digitális Iker Szkennered!
