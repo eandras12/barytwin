@@ -20,9 +20,37 @@ inline constexpr float kDefaultHx711CountsPerGram = 420.0f;
 inline constexpr float kMmc5983CountsPerGauss = 16384.0f;
 inline constexpr float kMmc5983CountsPerUt = 163.84f;
 
-// I2C 7-bit addresses (for ARDUINO Wire / Wire1 builds)
-inline constexpr uint8_t kLsm6dsoI2cAddr = 0x6A;
+// I2C 7-bit addresses & key configuration registers (for ARDUINO Wire / Wire1 builds)
+// SparkFun Qwiic LSM6DSO defaults to 0x6B (SA0 pulled HIGH); generic breakouts use 0x6A.
+// Budget MPU6050 (GY-521) fallback uses 0x68 (AD0 LOW) or 0x69 (AD0 HIGH).
+enum class ImuChipType : uint8_t {
+    LSM6DSO = 0,
+    MPU6050 = 1,
+};
+inline constexpr uint8_t kLsm6dsoI2cAddrSparkFun = 0x6B;
+inline constexpr uint8_t kLsm6dsoI2cAddrAlt = 0x6A;
+inline constexpr uint8_t kLsm6dsoRegWhoAmI = 0x0F;
+inline constexpr uint8_t kLsm6dsoWhoAmIVal = 0x6C;
+inline constexpr uint8_t kLsm6dsoRegCtrl1Xl = 0x10;      // Accelerometer ODR + full-scale
+inline constexpr uint8_t kLsm6dsoCtrl1Xl104Hz2g = 0x40;  // 104 Hz ODR, +/-2g (0.061 mg/LSB)
+inline constexpr uint8_t kLsm6dsoRegCtrl3C = 0x12;       // BDU + auto-increment
+inline constexpr uint8_t kLsm6dsoCtrl3CBduIfInc = 0x44;  // BDU=1, IF_INC=1
+inline constexpr uint8_t kMpu6050I2cAddrPrimary = 0x68;
+inline constexpr uint8_t kMpu6050I2cAddrAlt = 0x69;
+inline constexpr uint8_t kMpu6050RegWhoAmI = 0x75;
+inline constexpr uint8_t kMpu6050WhoAmIVal = 0x68;
+inline constexpr uint8_t kMpu6050RegPwrMgmt1 = 0x6B;     // Write 0x00 to wake from sleep
+inline constexpr uint8_t kMpu6050RegAccelXoutH = 0x3B;   // 6-byte big-endian accel (+/-2g = 16384 LSB/g)
 inline constexpr uint8_t kMmc5983maI2cAddr = 0x30;
+inline constexpr std::size_t kLedRingPixelCount = 32;    // Drives 16/24-LED rings & 30-LED 50cm strip
+
+// Pure byte-unpacking helpers for LSM6DSO (little-endian) and MPU6050 (big-endian) +/-2g accel.
+[[nodiscard]] std::array<float, 3> unpack_lsm6dso_accel_mps2(const uint8_t raw[6]) noexcept;
+[[nodiscard]] std::array<float, 3> unpack_mpu6050_accel_mps2(const uint8_t raw[6]) noexcept;
+
+// Encodes uniform white WS2812B LED ring brightness into GRB pixel bytes (for RMT/NeoPixel).
+[[nodiscard]] std::array<uint8_t, 3> encode_ws2812b_grb(uint8_t brightness,
+                                                        bool cross_pol) noexcept;
 
 // ============================================================================
 // Pure Calibration & Physics Conversion Functions
@@ -97,8 +125,11 @@ public:
                                      const std::array<int32_t, 3>& reset_counts) noexcept;
 
     [[nodiscard]] bool is_tared() const noexcept { return is_tared_; }
+    [[nodiscard]] bool hx711_ok() const noexcept { return last_hx711_ok_; }
     [[nodiscard]] uint8_t led_brightness() const noexcept { return led_brightness_; }
     [[nodiscard]] bool led_cross_pol() const noexcept { return led_cross_pol_; }
+    [[nodiscard]] uint8_t lsm6dso_i2c_addr() const noexcept { return lsm6dso_addr_; }
+    [[nodiscard]] ImuChipType imu_chip() const noexcept { return imu_chip_; }
     [[nodiscard]] const std::array<int32_t, contract::kLoadCellCount>& tare_offsets()
         const noexcept {
         return tare_offsets_;
@@ -112,8 +143,11 @@ private:
         kDefaultHx711CountsPerGram,
     };
     bool is_tared_ = false;
+    bool last_hx711_ok_ = true;
     uint8_t led_brightness_ = 0;
     bool led_cross_pol_ = true;
+    uint8_t lsm6dso_addr_ = kLsm6dsoI2cAddrSparkFun;
+    ImuChipType imu_chip_ = ImuChipType::LSM6DSO;
 
     // Host simulation backing state (also safe defaults before first I2C read)
     std::array<int32_t, contract::kLoadCellCount> sim_hx711_raw_ = {0, 0, 0};

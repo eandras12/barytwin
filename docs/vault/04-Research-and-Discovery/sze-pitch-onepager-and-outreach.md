@@ -5,7 +5,7 @@ last_updated: 2026-12-20
 tags: [twinforge, sze, funding, pitch, outreach, hsup, air-lab, startup]
 ---
 
-# TwinForge 3D — SZE Konzulens-shortlist, Egyoldalas Pitch & Finanszírozási Stratégia
+# BaryTwin — SZE Konzulens-shortlist, Egyoldalas Pitch & Finanszírozási Stratégia
 
 Vissza a központi térképhez: [[00-MOC-Project-Hub]] | Kapcsolódó: [[procurement-bom-guide]], [[fablab-equipment-inventory]]
 
@@ -13,9 +13,9 @@ Vissza a központi térképhez: [[00-MOC-Project-Hub]] | Kapcsolódó: [[procure
 
 ## 1. Ajánlott Konzulensek a Széchenyi István Egyetemen (SZE)
 
-Gazdaságinformatikusként **nem hátrány**, hogy nem mechatronikai tanszékről jössz — sőt! A műszaki kutatócsoportok imádják, ha valaki **üzleti + szoftveres szemlélettel** érkezik, és már van egy **működő 3D/AI/fizikai szoftver-prototípusa** (nem csak egy PowerPoint ötlete).
+Gazdaságinformatikusként **nem hátrány**, hogy nem mechatronikai tanszékről jössz — sőt! A műszaki kutatócsoportok imádják, ha valaki **üzleti + szoftveres szemlélettel** érkezik, és már van egy **működő 3D fizikai és szimulációs szoftver-prototípusa** (nem csak egy PowerPoint ötlete).
 
-Az SZE **Informatikai és Villamosmérnöki Karán** működő **Automatizálási és Robotika Tanszék** (és az ottani **AIR-Lab — Autonóm és Intelligens Robottechnikai Laboratórium**) pontosan a TwinForge 3D területével foglalkozik:
+Az SZE **Informatikai és Villamosmérnöki Karán** működő **Automatizálási és Robotika Tanszék** (és az ottani **AIR-Lab — Autonóm és Intelligens Robottechnikai Laboratórium**) pontosan a BaryTwin területével foglalkozik:
 
 | Prioritás | Név & Beosztás | Miért ő a legjobb választás? | Hogyan közelítsd meg? |
 | :---: | :--- | :--- | :--- |
@@ -52,26 +52,26 @@ Mivel **idén tavasszal végzel** (a 2027. májusi EKÖP határidő így csak MS
 
 ---
 
-### **TwinForge 3D — Asztali Real2Sim Fizikai Digitális Iker Szkenner**
+### **BaryTwin — Asztali Real2Sim Fizikai Digitális Iker Szkenner**
 
 **Projektgazda:** [Neved] — Gazdaságinformatikus BSc (végzős), HSUP Alumnus, Széchenyi István Egyetem  
-**Projekt típusa:** DeepTech / Robotika / Digitális Iker (Hardver + AI Szoftver)  
+**Projekt típusa:** DeepTech / Robotika / Digitális Iker (Hardver + Szimulációs Szoftver)  
 **Aktuális készültség:** Teljes szoftver-stack, ESP32-S3 firmware és 3D-nyomtatható CAD kész és tesztelt (**TRL 3 → TRL 4** küszöbén)
 
 #### 1. A Probléma
-A robotikai szimulátorok (MuJoCo, Isaac Sim, Gazebo) és az Ipar 4.0 digitális ikrek legnagyobb szűk keresztmetszete a **Sim2Real szakadék**: egy 3D szkenner csak a tárgy külső geometriáját adja meg, de a valódi robot-megfogáshoz (grasp planning) nélkülözhetetlen **fizikai paramétereket** — tömeg, 3D tömegközéppont (CoM), statikus/dinamikus súrlódás ($\mu_s, \mu_k$), belső fém/súly eloszlás — ma drága, kézi méréssel vagy találgatással állítják be.
+A robotikai szimulátorok (MuJoCo, Isaac Sim, Gazebo) és az Ipar 4.0 digitális ikrek legnagyobb szűk keresztmetszete a **Sim2Real szakadék**: egy 3D szkenner csak a tárgy külső geometriáját adja meg, de a valódi robot-megfogáshoz (grasp planning) nélkülözhetetlen **fizikai paramétereket** — tömeg, 3D tömegközéppont (CoM), statikus/dinamikus súrlódás (μs, μk), belső fém/súly eloszlás — ma drága, kézi méréssel vagy találgatással állítják be.
 
-#### 2. A Megoldás: TwinForge 3D
-Egy **~55 000 Ft anyagköltségű**, asztali, 3D-nyomtatott mérőállomás és AI szoftverrendszer, amely 3–15 cm-es tárgyakról 3–5 perc alatt **fizikailag hiteles, szimulátor-kész Digitális Ikert** (`.urdf`, `.mjcf`, `.glb`, CoACD ütközőháló) generál:
+#### 2. A Megoldás: BaryTwin
+Egy **~55 000 Ft anyagköltségű**, asztali, 3D-nyomtatott mérőállomás és szimulációs szoftverrendszer, amely 3–15 cm-es tárgyakról 3–5 perc alatt **fizikailag hiteles, szimulátor-kész Digitális Ikert** (`.urdf`, `.mjcf`, `.glb`, CoACD ütközőháló) generál:
 - **Tömeg és 3D tömegközéppont (CoM):** 3× 120°-ban elhelyezett 24-bites mérőcella (HX711) + Flip-and-Stitch kereszt-validáció.
-- **Súrlódás ($\mu_s, \mu_k$) és Sim2Real kalibráció:** 0–40°-os motoros billentőasztal (LSM6DSO IMU) + 120 fps OpenCV Optical Flow csúszáskövetés + valós **MuJoCo** zárt hurkú kalibráció.
-- **Mágneses „Belső Röntgen”:** Z-tengelyes 18-bites magnetométer (MMC5983MA) + SciPy mágneses dipólus-lokalizáció a rejtett fémek/akkumulátorok $(x,y,z)$ pozíciójának becslésére.
+- **Súrlódás (μs, μk) és Sim2Real kalibráció:** 0–40°-os motoros billentőasztal (LSM6DSO IMU) + 120 fps OpenCV Optical Flow csúszáskövetés + valós **MuJoCo** zárt hurkú kalibráció.
+- **Mágneses „Belső Röntgen”:** Z-tengelyes 18-bites magnetométer (MMC5983MA) + SciPy mágneses dipólus-lokalizáció a rejtett fémek/akkumulátorok (x, y, z) pozíciójának becslésére.
 - **Automata Robot-Megfogás Szintézis:** Force-Closure 2-ujjas fogáspont-számítás a mért CoM és súrlódási együttható alapján.
 
 #### 3. Mi van MÁR KÉSZ? (Bizonyított eredmények)
-- **Teljes Full-Stack Szoftver (Python FastAPI + React/Three.js/Rapier.js):** Élő 3D nézegető 5 réteggel (Mesh, CoACD konvex dekompozíció, CoM, Mágneses Dipólus, Robot Grasp), interaktív 0–40° lejtő-szimulátor, URDF/MJCF/GLB export, Gemini Vision AI elemző.
-- **ESP32-S3 C++20 Firmware:** Teljes motorvezérlés (TMC2209), szenzor-szinkron és USB-CDC protokoll (**108/108 C++ unit teszt + 38/38 Python teszt PASS**).
-- **Gyártásra kész CAD (Mobilis FabLab kompatibilis):** 13 komponenses hibrid konstrukció (2 db lézervágott lap + 10 db, egyenként < 5,5 óra alatt nyomtatható PETG alkatrész; 0 ütközés, B-Rep/DFM ellenőrizve).
+- **Teljes Full-Stack Szoftver (Python FastAPI + React/Three.js/Rapier.js):** Élő 3D nézegető 5 réteggel (Mesh, CoACD konvex dekompozíció, CoM, Mágneses Dipólus, Robot Grasp), interaktív 0–40° lejtő-szimulátor, URDF/MJCF/GLB export, automatizált fizikai és fogás-elemző riport.
+- **ESP32-S3 C++20 Firmware:** Teljes motorvezérlés (TMC2209), szenzor-szinkron és USB-CDC protokoll (**133/133 C++ unit teszt + 43/43 Python teszt + 16/16 élő Python↔C++20 wire teszt PASS**).
+- **Gyártásra kész CAD (Mobilis FabLab kompatibilis):** 13 darabos hibrid konstrukció (2 db CO2 lézervágott lap [`330×300 mm` + `Ø150 mm`] + 11 db, egyenként 1,8–5,5 óra alatt támasz nélkül nyomtatható PETG alkatrész; 0 statikus és 0–40° dinamikus ütközés, B-Rep/DFM ellenőrizve).
 
 #### 4. Prototípus Költségvetés (100% átlátható BOM)
 
@@ -93,17 +93,17 @@ Egy **~55 000 Ft anyagköltségű**, asztali, 3D-nyomtatott mérőállomás és 
 
 ### A Sablon — Szakmai konzulensnek (Dr. Monek Gergő Dávid / Dr. Ballagi Áron)
 
-**Tárgy:** Megkeresés: TwinForge 3D (Real2Sim Digitális Iker szkenner) — 15 perces demó & konzultáció
+**Tárgy:** Megkeresés: BaryTwin (Real2Sim Digitális Iker szkenner) — 15 perces demó & konzultáció
 
-> Tisztelt Dr. Monek Gergő Dávid! *(vagy: Tisztelt Tanszékvezető Úr / Dr. Ballagi Áron!)*
+> Tisztelt Dr. Monek Gergő Dávid Tanár Úr! *(vagy Dr. Ballagi Áronnál: Tisztelt Tanszékvezető Úr!)*
 >
 > [Neved] vagyok, a Széchenyi István Egyetem végzős gazdaságinformatikus hallgatója (és korábbi HSUP-ösztöndíjas). Azért keresem meg, mert láttam a Digitális Iker és robotikai kutatásait az Automatizálási és Robotika Tanszéken, és pont ezen a területen építettem egy saját projektet, amelyhez szakmai véleményt és esetleges együttműködési lehetőséget keresek.
 >
-> A projektem a **TwinForge 3D**, egy ~55 000 Ft anyagköltségű, 3D-nyomtatott asztali **Real2Sim Digitális Iker szkenner**, amely egy tárgyról automatikusan megméri a tömeget, a 3D tömegközéppontot (3× HX711), a statikus/dinamikus súrlódást (billentőasztal + 120 fps OpenCV + MuJoCo kalibráció) és a belső fém-eloszlást (MMC5983MA dipólus-lokalizáció), majd szimulátor-kész `.urdf`/`.mjcf` + CoACD fájlokat és 2-ujjas robot-megfogáspontokat exportál.
+> A projektem a **BaryTwin**, egy ~55 000 Ft anyagköltségű, 3D-nyomtatott asztali **Real2Sim Digitális Iker szkenner**, amely egy tárgyról automatikusan megméri a tömeget, a 3D tömegközéppontot (3× HX711), a statikus/dinamikus súrlódást (billentőasztal + 120 fps OpenCV + MuJoCo kalibráció) és a belső fém-eloszlást (MMC5983MA dipólus-lokalizáció), majd szimulátor-kész `.urdf`/`.mjcf` + CoACD fájlokat és 2-ujjas robot-megfogáspontokat exportál.
 >
-> Nem csak ötletfázisban tartok: a **teljes szoftver (FastAPI, MuJoCo, CoACD, React/Three.js/Rapier.js)**, az **ESP32-S3 C++20 firmware (108 unit teszttel)** és a **Mobilis FabLabra optimalizált 3D CAD / lézervágó fájlok már készen vannak**.
+> Nem csak ötletfázisban tartok: a **teljes szoftver (FastAPI, MuJoCo, CoACD, React/Three.js/Rapier.js)**, az **ESP32-S3 C++20 firmware (133 unit teszttel)** és a **Mobilis FabLabra optimalizált 3D CAD / lézervágó fájlok már készen vannak**.
 >
-> Csatoltam egy 1 oldalas összefoglalót a rendszerről és a pontos költségvetésről. Nagyon hálás lennék egy **15 perces személyes vagy online egyeztetésért**, ahol élőben is megmutathatnám a futó szoftvert, és kikérhetném a véleményét arról, hogy van-e lehetőség tanszéki/AIR-Lab keretben közös validációra vagy a ~55 ezer Ft-os fizikai prototípus alkatrészeinek támogatására.
+> Csatoltam egy 1 oldalas összefoglalót a rendszerről és a pontos költségvetésről. Nagyon hálás lennék egy **15 perces személyes vagy online egyeztetésért**, ahol élőben is megmutathatnám a futó szoftvert, és kikérhetném a véleményét arról, hogy látna-e lehetőséget tanszéki/AIR-Lab keretben közös validációra vagy prototípus-támogatásra.
 >
 > Előre is nagyon köszönöm az idejét!
 >
@@ -116,15 +116,15 @@ Egy **~55 000 Ft anyagköltségű**, asztali, 3D-nyomtatott mérőállomás és 
 
 ### B Sablon — SZE Menedzsment Campus / StartITup Győr (Inkubáció & HSUP utáni továbbvitel)
 
-**Tárgy:** HSUP Alumni — DeepTech prototípus (TwinForge 3D) inkubációs & finanszírozási egyeztetés
+**Tárgy:** HSUP Alumni — DeepTech prototípus (BaryTwin) inkubációs & finanszírozási egyeztetés
 
 > Kedves Menedzsment Campus Csapat! *(vagy: Kedves StartITup Győr Csapat!)*
 >
 > [Neved] vagyok, az SZE végzős gazdaságinformatikus hallgatója. Korábban elvégeztem a HSUP mindkét félévét és ösztöndíjat is kaptam, most viszont egy új, jóval érettebb **DeepTech / Ipar 4.0 (robotika & digitális iker)** projekten dolgozom, amelyet szeretnék valódi startup/inkubációs irányba elvinni — akár a végzés után is.
 >
-> A **TwinForge 3D** egy ~55 000 Ft anyagköltségű asztali **Real2Sim fizikai szkenner**, amely 3–5 perc alatt automatikusan elkészíti kisebb ipari/fogyasztói tárgyak fizikailag hiteles digitális ikrét (tömeg, 3D tömegközéppont, súrlódás, belső fémdetekció, robot-megfogáspontok) MuJoCo/URDF szimulátorokhoz.
+> A **BaryTwin** egy ~55 000 Ft anyagköltségű asztali **Real2Sim fizikai szkenner**, amely 3–5 perc alatt automatikusan elkészíti kisebb ipari/fogyasztói tárgyak fizikailag hiteles digitális ikrét (tömeg, 3D tömegközéppont, súrlódás, belső fémdetekció, robot-megfogáspontok) MuJoCo/URDF szimulátorokhoz.
 >
-> A teljes szoftveres prototípus (3D webes felület, MuJoCo kalibráció, CoACD, AI elemzés), az ESP32-S3 firmware és a Mobilis FabLabra szabott 3D-nyomtatható CAD csomag már elkészült. Csatoltam egy 1 oldalas összefoglalót.
+> A teljes szoftveres prototípus (3D webes felület, MuJoCo kalibráció, CoACD, 120 fps OpenCV csúszáselemzés), az ESP32-S3 firmware és a Mobilis FabLabra szabott 3D-nyomtatható CAD csomag már elkészült. Csatoltam egy 1 oldalas összefoglalót.
 >
 > Szeretnék kérni egy rövid, 15–20 perces konzultációt, hogy átbeszéljük:
 > 1. Milyen győri/egyetemi inkubációs programba (pl. Startup Campus, EIT Manufacturing, Demo Day) érdemes becsatlakoznom végzősként / HSUP alumniként?
@@ -138,12 +138,50 @@ Egy **~55 000 Ft anyagköltségű**, asztali, 3D-nyomtatott mérőállomás és 
 
 ---
 
+### C Sablon — Mobilis FabLab Győr (3D nyomtatás & CO2 lézervágás időpontfoglalás)
+
+**Tárgy:** Hallgatói prototípus gyártás (3D nyomtatás + CO2 lézervágás) — időpont egyeztetés
+
+> Kedves Mobilis FabLab Csapat!
+>
+> [Neved] vagyok, a Széchenyi István Egyetem végzős hallgatója. Egy saját robotikai/digitális iker asztali prototípushoz (**BaryTwin**) szeretnék időpontot és kapacitást egyeztetni 3D nyomtatásra és lézervágásra.
+>
+> A fájlokat kifejezetten a Mobilis gépparkjára és a 8 órás nyomtatási limitre optimalizáltam:
+> - **3D nyomtatás (Craftbot FLOW IDEX / XL):** 11 db PETG alkatrész (10 egyedi fájl), mindegyik **1,8–5,5 óra** nyomtatási idejű, összesen ~680 g anyagigény (`.3mf` / `.stl` fájlok készen állnak).
+> - **Lézervágás (Rainbow RBL4060):** 1 db 5 mm rétegelt lemez alaplap (330×300 mm) + 3 db Ø150 mm, 3 mm akril csúszólap (R12 `.DXF` / `.SVG` kész).
+>
+> Meg tudnátok írni, hogyan tudok időpontot foglalni, illetve az alapanyagot (PETG, 5 mm rétegelt lemez, 3 mm akril) tudjátok-e helyben biztosítani, vagy vigyem magammal?
+>
+> Előre is köszönöm!  
+> Üdvözlettel,  
+> **[Neved]**  
+> [Telefonszám]
+
+---
+
+### D Sablon — Hardveres / Mechatronikai Társalapító Keresése (SZE mérnöki körök)
+
+**Tárgy:** Kész robotikai/szimulációs szoftver + CAD-hez keresek mechatronikai/villamosmérnök társat (BaryTwin)
+
+> Sziasztok!
+>
+> [Neved] vagyok, végzős gazdaságinformatikus az SZE-n (HSUP alumnus). Az elmúlt időszakban megépítettem a **BaryTwin** teljes szoftveres és CAD alapját: ez egy ~55 ezer Ft anyagköltségű, 3D-nyomtatott asztali **Real2Sim fizikai szkenner**, ami tárgyak tömegét, 3D súlypontját, súrlódását és rejtett fém-eloszlását méri meg, majd kész MuJoCo/URDF modellt és robot-megfogáspontokat generál belőle.
+>
+> A teljes webes 3D/szimulációs szoftver, az ESP32-S3 C++20 firmware (133 teszttel) és a Mobilis-kész 3D CAD már megvan. Olyan **mechatronikai / villamosmérnök / gépész** hallgatót keresek társként, akinek van kedve közösen összerakni, bekötni és lemérni az első fizikai prototípust, majd elvinni az **SZE Menedzsment Campus / StartITup / EIT** vonalon (akár közös szakdoga/TDK/startup irányba).
+>
+> Ha bárkit érdekelhet a csapatból, 5 percben szívesen megmutatom élőben a futó 3D/MuJoCo demót!
+>
+> Üdv,  
+> **[Neved]** | [Telefonszám]
+
+---
+
 ## 5. 3 Perces Élő Demó-Forgatókönyv (Konzulensnek / Inkubátornak)
 
 ### Előkészület a találkozó előtt (1 perc, még a folyosón)
 1. Terminálban indítsd el a teljes rendszert egyetlen paranccsal:
    ```bash
-   cd ~/twinforge-3d && ./scripts/dev.sh
+   cd ~/barytwin && ./scripts/dev.sh
    ```
 2. Nyisd meg Chrome/Safari-ban a `http://127.0.0.1:5173` oldalt (ellenőrizd, hogy fent zöld **`WS LIVE`** látszik).
 3. Legyen nyitva a második fülön vagy Preview-ban a 3D CAD összeállítás képe / `cad/exports/twinforge_assembly.step`, és a kinyomtatott (vagy PDF) **One-Pager**.
@@ -154,7 +192,7 @@ Egy **~55 000 Ft anyagköltségű**, asztali, 3D-nyomtatott mérőállomás és 
 
 #### 0:00 – 0:30 | A Probléma & A Hook (Ne még kattintgass!)
 - **Mit mondj:**
-  > *„Ha ma egy robotkarhoz szimulátorban (pl. MuJoCo-ban) akarunk betanítani egy megfogást, egy 3D szkenner csak a tárgy külsejét adja meg. Azt nem tudja megmondani, hol van a tárgy valódi súlypontja, mennyire csúszik szilikon ujjakon, vagy van-e benne rejtett fémsúly. A TwinForge 3D egy ~55 ezer Ft-os asztali szkenner, ami 3–5 perc alatt megméri mindezt, és szimulátor-kész fájlt exportál.”*
+  > *„Ha ma egy robotkarhoz szimulátorban (pl. MuJoCo-ban) akarunk betanítani egy megfogást, egy 3D szkenner csak a tárgy külsejét adja meg. Azt nem tudja megmondani, hol van a tárgy valódi súlypontja, mennyire csúszik szilikon ujjakon, vagy van-e benne rejtett fémsúly. A BaryTwin egy ~55 ezer Ft-os asztali szkenner, ami 3–5 perc alatt megméri mindezt, és szimulátor-kész fájlt exportál.”*
 
 #### 0:30 – 1:15 | Élő 3D Nézegető: Trükk-kocka (`trick_cube`) & Az 5 Réteg
 - **Mit kattints:** A jobb oldali panelen legyen kiválasztva a **`trick_cube`** (Trükk-kocka rejtett fémsúllyal), forgasd meg az egerrel a 3D modellt, majd kapcsold ki-be a felső gombokat sorban:
@@ -176,7 +214,7 @@ Egy **~55 000 Ft anyagköltségű**, asztali, 3D-nyomtatott mérőállomás és 
 #### 2:30 – 3:00 | Bizonyíték & Záró Kérés (The Ask)
 - **Mit mutass:** A jobb panelen mutass rá a **`Mock / Serial`** hardver-váltóra (és ha van 10 mp, a CAD képre).
 - **Mit mondj:**
-  > *„Az ESP32-S3 C++20 firmware 108 unit teszttel, a Python backend 38 teszttel már zöld, és a 13 alkatrészes CAD is készen van a Mobilis FabLab 8 órás nyomtatási limitjére és lézervágójára szabva. Ami hiányzik, az pontosan ~55 500 Ft-nyi alkatrész az első fizikai prototípushoz. Szeretném kikérni a véleményét: látna-e benne lehetőséget közös AIR-Lab validációra / tanszéki prototípus-támogatásra?”* *(Inkubátornál: „Melyik programba érdemes ezzel becsatlakoznom végzősként?”)*
+  > *„Az ESP32-S3 C++20 firmware 133 unit teszttel, a Python backend 43 teszttel már zöld, és a 13 alkatrészes CAD is készen van a Mobilis FabLab 8 órás nyomtatási limitjére és lézervágójára szabva. Ami hiányzik, az pontosan ~58 000 Ft-nyi alkatrész az első fizikai prototípushoz. Szeretném kikérni a véleményét: látna-e benne lehetőséget közös AIR-Lab validációra / tanszéki prototípus-támogatásra?”* *(Inkubátornál: „Melyik programba érdemes ezzel becsatlakoznom végzősként?”)*
 
 ---
 
@@ -187,7 +225,7 @@ Egy **~55 000 Ft anyagköltségű**, asztali, 3D-nyomtatott mérőállomás és 
 2. **„Mennyire pontos a mágneses lokalizáció / nem zavarja a motor?”**
    - **Válasz:** *„Fázis 0-ban teljes 3D mágneses háttértér-tárát (baseline) veszünk fel üres asztalon, és az MMC5983MA beépített SET/RESET lemágnesezését használjuk, a méréskor pedig a motorok árammentesíthetők (ENABLE pin). Így nem teljes 3D CT-t ígérünk, hanem robusztus dipólus-lokalizációt a fém súlypontjára.”*
 3. **„Miért nem elég egy sima 3D szkenner + konyhai mérleg?”**
-   - **Válasz:** *„A konyhai mérleg csak össztömeget ad, nem 3D súlypontot (`x, y, z`), nem súrlódási együtthatót szilikon vs. akril felületen, nem CoACD ütközőhálót és nem kész MuJoCo/URDF fájlt. A TwinForge ezt az egész kézi mérési és kalibrációs munkafolyamatot automatizálja 3–5 percre.”*
+   - **Válasz:** *„A konyhai mérleg csak össztömeget ad, nem 3D súlypontot (`x, y, z`), nem súrlódási együtthatót szilikon vs. akril felületen, nem CoACD ütközőhálót és nem kész MuJoCo/URDF fájlt. A BaryTwin ezt az egész kézi mérési és kalibrációs munkafolyamatot automatizálja 3–5 percre.”*
 4. **„Mi az üzleti modell? Ki fizetne ezért?”**
-   - **Válasz:** *„Egyetemi robotikai laborok, KKV automatizálási integrátorok (megfogó-teszteléshez) és AI/robotika csapatok, akik Sim2Real adatbázisokat építenek. A hardver olcsón (~150–250 EUR) skálázható, a hozzáadott érték pedig a szoftveres Real2Sim pipeline és az AI/CAD export.”*
+   - **Válasz:** *„Egyetemi robotikai laborok, KKV automatizálási integrátorok (megfogó-teszteléshez) és robotikai kutatócsapatok, akik Sim2Real adatbázisokat építenek. A hardver olcsón (~150–250 EUR) skálázható, a hozzáadott érték pedig a szoftveres Real2Sim pipeline és a szimulátor/CAD export.”*
 

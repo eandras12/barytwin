@@ -165,7 +165,15 @@ export interface HardwareStatusResponse {
   mode: HardwareMode;
   active_port: string | null;
   connected: boolean;
+  calibrated?: boolean;
   available_ports: SerialPortInfo[];
+}
+
+export interface HardwareCalibrationResponse {
+  calibrated: boolean;
+  tilt_points: number;
+  magnetic_points: number;
+  message: string;
 }
 
 export interface HardwareModeResponse {

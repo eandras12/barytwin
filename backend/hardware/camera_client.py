@@ -1,4 +1,4 @@
-"""120 fps Incline Camera Clients for TwinForge 3D (Spiral 3).
+"""120 fps Incline Camera Clients for BaryTwin (V1.6).
 
 Provides:
 - `CameraClient` ABC

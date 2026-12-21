@@ -1,4 +1,4 @@
-"""ESP32-S3 USB-CDC NDJSON Serial Bridge for TwinForge 3D (Spiral 3).
+"""ESP32-S3 USB-CDC NDJSON Serial Bridge for BaryTwin (V1.6).
 
 Implements the exact 8-command RPC contract defined in
 `firmware/include/protocol_contract.h`:
@@ -49,7 +49,20 @@ from backend.models import SerialPortInfo
 PROTOCOL_VERSION = "1.6.0-vs1"
 NOMINAL_BAUD_RATE = 921600
 MAX_FRAME_BYTES = 1024
-DEFAULT_TIMEOUT_S = 1.5
+DEFAULT_TIMEOUT_S = 2.0
+
+# Physical motion commands take several seconds on real NEMA17 steppers;
+# prevent spurious TimeoutError while keeping sensor reads snappy.
+COMMAND_TIMEOUTS_S: Dict[str, float] = {
+    "HOME": 35.0,
+    "MOVE_ROTATE": 20.0,
+    "MOVE_TILT": 15.0,
+    "MOVE_Z": 15.0,
+    "TARE": 5.0,
+    "READ_SENSORS": 2.0,
+    "SET_LED": 2.0,
+    "STOP": 2.0,
+}
 
 MIN_TILT_DEG = 0.0
 MAX_TILT_DEG = 40.0
@@ -85,13 +98,18 @@ class SerialSensorSnapshot:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "SerialSensorSnapshot":
+        def _vec3(raw: Any, default: Sequence[float]) -> List[float]:
+            if isinstance(raw, (list, tuple)) and len(raw) == 3:
+                return [float(v) for v in raw]
+            return [float(v) for v in default]
+
         return cls(
             tilt_deg=float(data.get("tilt_deg", 0.0)),
             rotation_deg=float(data.get("rotation_deg", 0.0)),
             z_mm=float(data.get("z_mm", 0.0)),
-            load_cells_g=[float(v) for v in data.get("load_cells_g", [0.0, 0.0, 0.0])],
-            mag_uT=[float(v) for v in data.get("mag_uT", [0.0, 0.0, 0.0])],
-            accel_mps2=[float(v) for v in data.get("accel_mps2", [0.0, 0.0, GRAVITY_M_S2])],
+            load_cells_g=_vec3(data.get("load_cells_g"), (0.0, 0.0, 0.0)),
+            mag_uT=_vec3(data.get("mag_uT"), (0.0, 0.0, 0.0)),
+            accel_mps2=_vec3(data.get("accel_mps2"), (0.0, 0.0, GRAVITY_M_S2)),
             endstop_tilt_home=bool(data.get("endstop_tilt_home", False)),
             endstop_z_home=bool(data.get("endstop_z_home", False)),
             timestamp_ms=int(data.get("timestamp_ms", 0)),
@@ -149,6 +167,18 @@ class PySerialTransport(SerialTransport):
             timeout=timeout_s,
             write_timeout=timeout_s,
         )
+        # Discard any stale ESP32-S3 USB-CDC boot banner or prior partial frame bytes
+        try:
+            self._ser.reset_input_buffer()
+        except Exception:
+            pass
+
+    def reset_input_buffer(self) -> None:
+        if self._ser is not None and self._ser.is_open:
+            try:
+                self._ser.reset_input_buffer()
+            except Exception:
+                pass
 
     def write_line(self, line: str) -> None:
         if not self.is_open:
@@ -347,6 +377,8 @@ class LoopbackEsp32Transport(SerialTransport):
             self.tilt_deg = 0.0
             self.rotation_deg = 0.0
             self.z_mm = 0.0
+            self.load_cells_g = self._compute_load_cells_g(0.0)
+            self.mag_uT = self._compute_mag_uT(0.0, 0.0)
             self.is_homed = True
             self.state = "IDLE"
             message = "homed"
@@ -463,6 +495,11 @@ class SerialHardwareBridge:
     def is_open(self) -> bool:
         return self._transport.is_open
 
+    @property
+    def is_physical_serial(self) -> bool:
+        """True when backed by a real USB-CDC PySerialTransport (physical FabLab hardware)."""
+        return isinstance(self._transport, PySerialTransport)
+
     def close(self) -> None:
         with self._lock:
             self._transport.close()
@@ -484,7 +521,8 @@ class SerialHardwareBridge:
                 )
 
             self._transport.write_line(line)
-            raw_reply = self._transport.read_line(timeout_s=self._timeout_s)
+            effective_timeout_s = max(self._timeout_s, COMMAND_TIMEOUTS_S.get(cmd, self._timeout_s))
+            raw_reply = self._transport.read_line(timeout_s=effective_timeout_s)
 
         try:
             data = json.loads(raw_reply)
@@ -503,7 +541,11 @@ class SerialHardwareBridge:
             )
 
         resp_seq = data.get("seq", data.get("seq_id"))
-        if resp_seq is None or int(resp_seq) != seq_id:
+        try:
+            parsed_seq = int(resp_seq) if resp_seq is not None and not isinstance(resp_seq, bool) else None
+        except (ValueError, TypeError):
+            parsed_seq = None
+        if parsed_seq is None or parsed_seq != seq_id:
             raise SerialRpcError(
                 f"RPC seq_id mismatch: expected {seq_id}, got {resp_seq}.",
                 status_code="SEQ_MISMATCH",
@@ -512,7 +554,7 @@ class SerialHardwareBridge:
 
         sensors_raw = data.get("sensors") or {}
         return SerialRpcResponse(
-            seq_id=int(resp_seq),
+            seq_id=parsed_seq,
             status=str(data.get("status", "SENSOR_FAULT")),
             state=str(data.get("state", "FAULT")),
             sensors=SerialSensorSnapshot.from_dict(sensors_raw),
@@ -539,8 +581,11 @@ class SerialHardwareBridge:
             speed_deg_per_s=round(float(speed_deg_per_s), 3),
         )
 
-    def move_z(self, mm: float) -> SerialRpcResponse:
-        return self._send_rpc("MOVE_Z", target_mm=round(float(mm), 4))
+    def move_z(self, mm: float, speed_mm_per_s: Optional[float] = None) -> SerialRpcResponse:
+        fields: Dict[str, Any] = {"target_mm": round(float(mm), 4)}
+        if speed_mm_per_s is not None:
+            fields["speed_mm_per_s"] = round(float(speed_mm_per_s), 3)
+        return self._send_rpc("MOVE_Z", **fields)
 
     def read_sensors(self) -> SerialRpcResponse:
         return self._send_rpc("READ_SENSORS")

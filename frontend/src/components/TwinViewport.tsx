@@ -71,7 +71,7 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
     if (!container) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#090e17');
+    scene.background = new THREE.Color('#0d0f13');
 
     const width = container.clientWidth || 640;
     const height = container.clientHeight || 420;
@@ -111,9 +111,9 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
     // Turntable plate & engineering grid
     const plateGeo = new THREE.CylinderGeometry(0.105, 0.108, 0.004, 64);
     const plateMat = new THREE.MeshStandardMaterial({
-      color: '#111827',
-      roughness: 0.7,
-      metalness: 0.3,
+      color: '#16191f',
+      roughness: 0.72,
+      metalness: 0.25,
     });
     const plate = new THREE.Mesh(plateGeo, plateMat);
     plate.position.set(0, -0.0022, 0);
@@ -121,17 +121,17 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
 
     const plateRingGeo = new THREE.RingGeometry(0.102, 0.105, 64);
     const plateRingMat = new THREE.MeshBasicMaterial({
-      color: '#22d3ee',
+      color: '#52525b',
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.35,
+      opacity: 0.45,
     });
     const plateRing = new THREE.Mesh(plateRingGeo, plateRingMat);
     plateRing.rotation.x = -Math.PI / 2;
     plateRing.position.y = 0.0002;
     scene.add(plateRing);
 
-    const grid = new THREE.GridHelper(0.32, 16, '#1e293b', '#141c2b');
+    const grid = new THREE.GridHelper(0.32, 16, '#272b35', '#181b21');
     grid.position.y = -0.0042;
     scene.add(grid);
 
@@ -544,49 +544,50 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
   }, [layers, twin]);
 
   return (
-    <div className="relative flex h-[380px] w-full flex-col overflow-hidden rounded-xl border border-surface-700/80 bg-[#090e17] sm:h-[460px] lg:h-[520px]">
+    <div className="relative flex h-full w-full flex-1 flex-col overflow-hidden bg-[#0d0f13]">
       {/* 3D Canvas Mount */}
       <div ref={containerRef} className="h-full w-full" />
 
-      {/* Top-Left HUD */}
-      <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap items-center gap-2">
-        <div className="rounded-lg border border-surface-700/80 bg-surface-950/80 px-2.5 py-1.5 backdrop-blur-md">
-          <div className="text-xs font-semibold text-slate-100">
-            {twin ? twin.name : isLoading ? 'Loading Digital Twin...' : 'No Twin Loaded'}
-          </div>
-          <div className="font-mono text-[10px] text-slate-400">
-            Z-UP API → Y-UP THREE.JS • ORBIT / ZOOM
-          </div>
+      {/* Minimal Top-Left Viewport Overlay (No Card Chrome) */}
+      <div className="pointer-events-none absolute left-3 top-2.5 flex flex-col gap-0.5">
+        <div className="text-xs font-medium tracking-tight text-zinc-200">
+          {twin ? twin.name : isLoading ? 'Loading Digital Twin...' : 'No Twin Loaded'}
+        </div>
+        <div className="font-mono text-[10px] text-zinc-500">
+          {twin
+            ? `${twin.geometry.vertices.length} verts · ${twin.geometry.faces.length} tris · Z-UP → Y-UP`
+            : 'Z-UP API → Y-UP THREE.JS'}
         </div>
       </div>
 
-      {/* Bottom-Left Active Layer Telemetry Badges */}
+      {/* Minimal Bottom-Left Monospace Readout Strip (0 Badge Clutter) */}
       {twin && (
-        <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-1.5">
+        <div className="pointer-events-none absolute bottom-2.5 left-3 right-3 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10px] tabular-nums text-zinc-400">
           {layers.com && (
-            <div className="rounded-md border border-amber-500/40 bg-surface-950/85 px-2 py-1 font-mono text-[10px] text-amber-300 backdrop-blur">
-              CoM [{twin.physics_com.com_m.map((v) => (v * 1000).toFixed(1)).join(', ')}] mm • Err{' '}
-              {twin.physics_com.cross_validation_error_mm.toFixed(2)} mm
-            </div>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+              CoM [{twin.physics_com.com_m.map((v) => (v * 1000).toFixed(1)).join(', ')}] mm
+            </span>
           )}
           {layers.magnetic && (
-            <div className="rounded-md border border-rose-500/40 bg-surface-950/85 px-2 py-1 font-mono text-[10px] text-rose-300 backdrop-blur">
-              Dipole [{twin.magnetic_xray.dipole.position_m.map((v) => (v * 1000).toFixed(1)).join(', ')}] mm • R²{' '}
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
+              Dipole [{twin.magnetic_xray.dipole.position_m.map((v) => (v * 1000).toFixed(1)).join(', ')}] mm · R²{' '}
               {twin.magnetic_xray.dipole.r2.toFixed(3)}
-            </div>
+            </span>
           )}
           {layers.grasp && twin.grasp_synthesis.best_grasp && (
-            <div className="rounded-md border border-emerald-500/40 bg-surface-950/85 px-2 py-1 font-mono text-[10px] text-emerald-300 backdrop-blur">
-              Grasp W {(twin.grasp_synthesis.best_grasp.width_m * 1000).toFixed(1)} mm • θ_cone{' '}
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              Grasp W {(twin.grasp_synthesis.best_grasp.width_m * 1000).toFixed(1)} mm · θ{' '}
               {twin.grasp_synthesis.friction_cone_half_angle_deg.toFixed(1)}°
-            </div>
+            </span>
           )}
           {layers.coacd && twin.coacd_collision && (
-            <div className="rounded-md border border-violet-500/40 bg-surface-950/85 px-2 py-1 font-mono text-[10px] text-violet-300 backdrop-blur">
-              CoACD {twin.coacd_collision.hull_count}{' '}
-              {twin.coacd_collision.hull_count === 1 ? 'hull' : 'hulls'} •{' '}
-              {twin.coacd_collision.total_volume_cm3.toFixed(1)} cm³
-            </div>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-violet-400" />
+              CoACD {twin.coacd_collision.hull_count}h · {twin.coacd_collision.total_volume_cm3.toFixed(1)} cm³
+            </span>
           )}
         </div>
       )}

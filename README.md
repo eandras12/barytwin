@@ -1,8 +1,8 @@
-# TwinForge 3D (V1.6)
+# BaryTwin (V1.6)
 
-**Desktop Real2Sim Physical Digital Twin Scanner & AI Robotics Software Stack**
+**Desktop Real2Sim Physical Digital Twin Scanner & Robotics Simulation Stack**
 
-TwinForge 3D is a ~28,000–35,000 HUF (~$75–$95) 3D-printed desktop Real2Sim scanner that turns a 3–15 cm, 30–1,500 g physical object into a **physically grounded, simulation-ready Digital Twin** (`.urdf`, `.mjcf`, `.glb`, per-hull `.stl`) in 3–5 minutes.
+BaryTwin is a ~58,000 HUF (~$145) 3D-printed & laser-cut desktop Real2Sim scanner that turns a 3–15 cm, 50–1,500 g physical object into a **physically grounded, simulation-ready Digital Twin** (`.urdf`, `.mjcf`, `.glb`, per-hull `.stl`) in 3–5 minutes.
 
 The platform runs **100% offline in deterministic Mock Hardware mode** out of the box, and switches seamlessly to a physical **ESP32-S3 USB-CDC Serial** rig when connected.
 
@@ -16,7 +16,7 @@ The platform runs **100% offline in deterministic Mock Hardware mode** out of th
 - **120 fps OpenCV Lucas–Kanade Optical Flow Slip & Tip-Over Tracker:** Tracks rigid-body translation and rotation (`cv2.goodFeaturesToTrack` + `cv2.calcOpticalFlowPyrLK` + RANSAC affine estimation) across swappable friction plates (acrylic, silicone gripper pad, fabric) to separate true sliding from tip-over.
 - **Native macOS MuJoCo Closed-Loop Sim2Real Calibration:** Fits dynamic friction ($\mu_k$) directly inside `mujoco` against the measured 120 fps incline trajectory, paired with an interactive browser **Rapier.js (WASM)** 40° Friction Lab using the object's shifted 3D CoM inertia.
 - **Force-Closure 2-Finger Robot Grasp Synthesis:** Generates antipodal grasp pairs ranked by wrench margin and torque load, with vectorized 3D solid-angle winding-number interior checks for concave geometries (e.g., CNC L-Brackets).
-- **Gemini Vision AI Twin Inspector (100% Offline Fallback):** Optional `GEMINI_API_KEY` integration for object classification, hidden-metal safety flags, and grasp strategy notes; automatically falls back to deterministic physics-rule heuristics when offline.
+- **Automated Twin Inspector (100% Offline Heuristics + Optional Vision API):** Deterministic physics-rule engineering report (object classification, hidden-metal safety flags, grasp strategy notes) running 100% offline out of the box, with optional `GEMINI_API_KEY` vision enrichment.
 - **Simulation-Ready Exports:** One-click **URDF** (with per-hull `.stl` collision meshes), **MuJoCo MJCF** (with full $3\times 3$ parallel-axis `fullinertia` tensor), and **GLB** export.
 
 ---
@@ -40,7 +40,7 @@ The platform runs **100% offline in deterministic Mock Hardware mode** out of th
 |  - friction_tracker.py -> 120 fps OpenCV Lucas-Kanade Slip/Tip-Over Tracker |
 |  - sim2real_cal.py     -> Native macOS MuJoCo Closed-Loop Calibration       |
 |  - grasp_synthesis.py  -> Force-Closure Grasp Synthesis (Concave-Safe)      |
-|  - gemini_analyzer.py  -> Gemini Vision AI Inspector + Offline Fallback     |
+|  - gemini_analyzer.py  -> Automated Twin Inspector (Offline + Vision API)   |
 |  - exporter.py         -> URDF / MJCF (fullinertia) / GLB / Hull STL        |
 +--------------------------------------+--------------------------------------+
                                        | REST + WS (/ws/telemetry)
@@ -55,7 +55,7 @@ The platform runs **100% offline in deterministic Mock Hardware mode** out of th
 ```
 
 ```text
-twinforge-3d/
+barytwin/
 ├── README.md                     # Project overview, quickstart, API & hardware reference
 ├── SPEC.md                       # Master Engineering Specification (V1.6)
 ├── .env.example                  # Environment variable template (never commit .env)
@@ -79,9 +79,10 @@ twinforge-3d/
 ├── frontend/                     # React 18 + TypeScript + Vite + Tailwind + Three.js + Rapier.js
 │   ├── package.json
 │   └── src/                      # App.tsx, hooks/, types/, components/
+├── cad/                          # Parametric Build123d CAD, Mobilis 3MF/STL/STEP & laser DXF/SVG
 └── docs/
-    ├── specs/                    # Spiral 0–4 engineering specifications
-    └── vault/                    # Project Obsidian Vault (architecture, dev-logs, reviews)
+    ├── specs/                    # Spiral 0–5 engineering specifications
+    └── vault/                    # Project Obsidian Vault (architecture, dev-logs, reviews, guides)
 ```
 
 ---
@@ -123,7 +124,7 @@ This starts both servers and cleanly terminates them on `Ctrl+C`:
 
 ```bash
 # Terminal 1 — FastAPI Backend
-backend/.venv/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
+backend/.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
 
 # Terminal 2 — Vite Frontend
 cd frontend && npm run dev -- --host 127.0.0.1 --port 5173
@@ -133,12 +134,15 @@ cd frontend && npm run dev -- --host 127.0.0.1 --port 5173
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
-| `TWINFORGE_HARDWARE_MODE` | `mock` | `mock` (offline deterministic profiles) or `serial` (ESP32-S3 USB-CDC) |
-| `TWINFORGE_SERIAL_PORT` | `/dev/cu.usbmodem101` | Target USB-CDC serial device path (validated against OS port enumeration) |
+| `BARYTWIN_HARDWARE_MODE` | `mock` | `mock` (offline deterministic profiles) or `serial` (ESP32-S3 USB-CDC) |
+| `BARYTWIN_SERIAL_PORT` | `/dev/cu.usbmodem101` | Target USB-CDC serial device path (validated against OS port enumeration) |
 | `GEMINI_API_KEY` | *(empty)* | Optional Gemini Vision API key; leave blank for 100% offline heuristics |
-| `TWINFORGE_BACKEND_HOST` | `127.0.0.1` | FastAPI bind host |
-| `TWINFORGE_BACKEND_PORT` | `8000` | FastAPI bind port |
-| `TWINFORGE_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Allowed frontend CORS origins |
+| `BARYTWIN_BACKEND_HOST` | `127.0.0.1` | FastAPI bind host |
+| `BARYTWIN_BACKEND_PORT` | `8000` | FastAPI bind port |
+| `BARYTWIN_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Allowed frontend CORS origins |
+| `BARYTWIN_LOAD_CELL_Z_OFFSET_M` | `0.04125` | Vertical offset (m) from load-cell pivot plane to platter top (auto-applied on real USB serial, matches CAD) |
+| `BARYTWIN_MAG_SENSOR_AZIMUTH_DEG` | `180.0` | Magnetometer Z-tower azimuth angle in deg (`-X` side in CAD) |
+| `BARYTWIN_Z_HOME_OFFSET_MM` | `36.9` | Physical Z-rail home offset (mm) from integrated `06a` M3×25 standoff endstop (auto-applied on real USB serial) |
 | `VITE_API_BASE_URL` | `http://127.0.0.1:8000` | Frontend REST API base URL |
 | `VITE_WS_URL` | `ws://127.0.0.1:8000/ws/telemetry` | Frontend WebSocket telemetry endpoint |
 
@@ -154,8 +158,9 @@ cd frontend && npm run dev -- --host 127.0.0.1 --port 5173
 | `GET` | `/api/twin/latest` | Returns the most recent `DigitalTwinResult` (auto-runs default scan on cold start) |
 | `GET` | `/api/twin/export/{urdf\|mjcf\|glb}` | Downloads the latest Digital Twin as `.urdf`, `.mjcf`, or `.glb` |
 | `GET` | `/api/twin/export/hull/{index}.stl` | Downloads an individual `CoACD` convex collision hull `.stl` referenced by the URDF |
-| `GET` | `/api/hardware/ports` | Enumerates connected USB-CDC serial devices and current bridge connection status |
+| `GET` | `/api/hardware/ports` | Enumerates connected USB-CDC serial devices and current bridge connection/calibration status |
 | `POST` | `/api/hardware/mode` | Switches between `mock` and `serial` (`{"mode":"serial","port":"/dev/cu.usbmodem..."}`) with safe `mock` fallback |
+| `POST` | `/api/hardware/calibrate` | Runs Phase 0 empty-table calibration (5-angle tilt tare + 72-pt 3D magnetic baseline) before loaded serial scans |
 | `WS` | `/ws/telemetry` | Live scan telemetry stream (`{"action":"start_scan","profile_id":"l_bracket","surface":"silicone","seed":42}`) |
 
 Example export via `curl`:
@@ -171,7 +176,7 @@ curl -fsSL http://127.0.0.1:8000/api/twin/export/glb  -o twin.glb
 
 ### Backend (`pytest`)
 ```bash
-backend/.venv/bin/pytest backend/tests -v
+backend/.venv/bin/python -m pytest backend/tests -v
 ```
 
 ### Frontend (`vitest` + TypeScript & Production Build)
@@ -189,27 +194,27 @@ clang++ -std=c++20 -Wall -Wextra -Werror \
   firmware/src/sensors.cpp \
   firmware/src/main.cpp \
   firmware/test/test_firmware_host.cpp \
-  -o /tmp/twinforge_fw_test && /tmp/twinforge_fw_test && rm -f /tmp/twinforge_fw_test
+  -o /tmp/barytwin_fw_test && /tmp/barytwin_fw_test && rm -f /tmp/barytwin_fw_test
 ```
 
 ---
 
 ## Hardware BOM & Safe ESP32-S3 GPIO Reference
 
-Total estimated hardware BOM: **~28,000–35,000 HUF** (factory-calibrated digital sensors, 3D-printed frame). See [SPEC.md](SPEC.md) and [firmware/README.md](firmware/README.md) for full mechanical and protocol specifications.
+Total estimated hardware BOM: **~58,000 HUF** (original SparkFun MMC5983MA + LSM6DSO sensors, CE 12V PSU, 3:1 GT2 tilt drive, Mobilis FabLab hybrid PETG + laser-cut frame). See [SPEC.md](SPEC.md), [procurement-bom-guide.md](docs/vault/04-Research-and-Discovery/procurement-bom-guide.md), and [firmware/README.md](firmware/README.md) for full specifications.
 
 ### Bill of Materials Summary
 
 | Component | Qty | Role |
 | :--- | :---: | :--- |
-| **ESP32-S3-WROOM-1 DevKitC** (8MB PSRAM) | 1 | Motion control, sensor sync, USB-CDC NDJSON RPC |
-| **1 kg Load Cell + HX711** (24-bit ADC) | 3 | 120° under-table placement: mass + 3D CoM |
-| **LSM6DSO** (or MPU6050) I2C 6-axis IMU | 1 | True table tilt angle ($\theta$, 0–40°) |
+| **ESP32-S3-WROOM-1 DevKitC** (N16R8, 8MB PSRAM) | 1 | Motion control, sensor sync, USB-CDC NDJSON RPC |
+| **1 kg Load Cell (`YZC-131`) + HX711** (24-bit ADC) | 3 | 120° tangential under-table placement: mass + 3D CoM |
+| **LSM6DSO** (or MPU6050) I2C 6-axis IMU | 1 | True table tilt angle ($\theta$, 0–40°; both auto-detected!) |
 | **MMC5983MA** 18-bit I2C Magnetometer | 1 | Cylindrical 3D magnetic anomaly scan (with SET/RESET) |
-| **NEMA17 + TMC2209** silent driver | 2 | 360° bidirectional rotation (no slip ring) + 0–40° worm-gear tilt |
-| **NEMA17 / 28BYJ-48 + TMC2209 + T8 leadscrew** | 1 | Vertical Z-rail for magnetometer scanning |
+| **NEMA17 + TMC2209** silent driver (`1/16` microstep) | 3 | 1:1 turntable rotation, 3:1 GT2 tilt (`20T:60T`), T8 Z-rail |
+| **T8 leadscrew (`250 mm`, `8 mm lead`) + 3× `Ø8×250 mm` rods** | 1 set | Z-rail linear stage + trunnion tilt shaft (zero cutting) |
 | **Endstop Microswitch** | 2 | Tilt Home ($0^\circ$) and Z-rail Home ($z = 0$) |
-| **WS2812B LED Ring + Linear Polarizer Film** | 1 | Shadow-free Cross-Polarized illumination |
+| **50 cm WS2812B LED Strip (30 LED) + Polarizer Film** | 1 | Shadow-free Cross-Polarized illumination |
 | **Smartphone (60–120 fps, manual mode)** | 1 | Cross-Pol photogrammetry + 120 fps slip/tip-over tracking |
 | **Swappable Friction Plates** | 3 | Acrylic, silicone robot-finger pad, fabric inserts |
 
@@ -219,11 +224,11 @@ All pins are enforced at compile time via `static_assert` in `firmware/include/p
 
 | Subsystem | Signal | GPIO | Notes |
 | :--- | :--- | :---: | :--- |
-| I2C Bus 0 (LSM6DSO IMU) | SDA / SCL | `8` / `9` | Table tilt angle (`0..40°`) |
+| I2C Bus 0 (LSM6DSO / MPU6050 IMU) | SDA / SCL | `8` / `9` | Table tilt angle (`0..40°`, auto-detects `0x6B`/`0x6A`/`0x68`/`0x69`) |
 | I2C Bus 1 (MMC5983MA Mag) | SDA / SCL | `10` / `11` | Z-rail 18-bit magnetometer |
 | 3× HX711 Load Cells | SCK / DOUT1..3 | `12` / `13, 14, 15` | Synchronized read (3.3V logic) |
-| Stepper 1 (Rotate 360°) | STEP / DIR | `16` / `17` | TMC2209 bidirectional |
-| Stepper 2 (Tilt 0–40°) | STEP / DIR | `18` / `21` | TMC2209 worm-gear tilt |
+| Stepper 1 (Rotate 360°) | STEP / DIR | `16` / `17` | TMC2209 1:1 direct-drive flanged coupler |
+| Stepper 2 (Tilt 0–40°) | STEP / DIR | `18` / `21` | TMC2209 3:1 GT2 (`20T:60T`, `GT2-200mm` belt) |
 | Stepper 3 (Z-rail) | STEP / DIR | `38` / `39` | Verify RGB jumper on DevKitC-1 v1.1 (`MED-01`) |
 | Common Stepper Enable | ENABLE | `40` | Active-low (`HIGH` = safe disable) |
 | Endstops | Tilt Home / Z Home | `4` / `5` | Active-low with `INPUT_PULLUP` |

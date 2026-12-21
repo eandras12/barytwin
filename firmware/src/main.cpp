@@ -1,4 +1,4 @@
-// TwinForge 3D — ESP32-S3 Firmware Entrypoint & RPC Controller (V1.6)
+// BaryTwin — ESP32-S3 Firmware Entrypoint & RPC Controller (V1.6)
 // Composes MotionController (3x TMC2209) + SensorHub (3x HX711, LSM6DSO, MMC5983MA, WS2812B).
 
 #include "firmware_controller.h"
@@ -41,13 +41,19 @@ void FirmwareController::init() noexcept {
 }
 
 contract::SensorSnapshot FirmwareController::capture_snapshot() noexcept {
-    return sensors_.sample_all(
+    auto snap = sensors_.sample_all(
         motion_.tilt_deg(),
         motion_.rotation_deg(),
         motion_.z_mm(),
-        motion_.endstop_tilt_home(),
-        motion_.endstop_z_home(),
+        motion_.read_endstop_tilt_home(),
+        motion_.read_endstop_z_home(),
         current_timestamp_ms(monotonic_ms_));
+#ifdef ARDUINO
+    // Single synchronized I2C IMU read: derive tilt_deg directly from snap.accel_mps2
+    snap.tilt_deg = sensors::accel_to_tilt_deg(
+        snap.accel_mps2[0], snap.accel_mps2[1], snap.accel_mps2[2]);
+#endif
+    return snap;
 }
 
 contract::RpcResponse FirmwareController::dispatch_rpc(
@@ -71,7 +77,7 @@ contract::RpcResponse FirmwareController::dispatch_rpc(
     }
 
     if (state_ == SystemState::FAULT && req.cmd != CommandType::HOME &&
-        req.cmd != CommandType::READ_SENSORS) {
+        req.cmd != CommandType::READ_SENSORS && req.cmd != CommandType::SET_LED) {
         resp.status = motion_.is_homed() ? StatusCode::SENSOR_FAULT : StatusCode::NOT_HOMED;
         resp.state = state_;
         resp.sensors = capture_snapshot();
@@ -130,7 +136,7 @@ contract::RpcResponse FirmwareController::dispatch_rpc(
 
         case CommandType::MOVE_Z: {
             state_ = SystemState::SCANNING;
-            const StatusCode st = motion_.move_z_mm(req.target_mm);
+            const StatusCode st = motion_.move_z_mm(req.target_mm, req.speed_mm_per_s);
             state_ = SystemState::IDLE;
             resp.status = st;
             if (st == StatusCode::OK) {
@@ -150,9 +156,14 @@ contract::RpcResponse FirmwareController::dispatch_rpc(
         }
 
         case CommandType::SET_LED: {
-            sensors_.set_led(req.led_brightness, req.led_cross_pol);
-            resp.status = StatusCode::OK;
-            resp.message = "led_updated";
+            if (req.led_brightness < 0 || req.led_brightness > 255) {
+                resp.status = StatusCode::OUT_OF_RANGE;
+                resp.message = "led_brightness_out_of_range_0_255";
+            } else {
+                sensors_.set_led(static_cast<uint8_t>(req.led_brightness), req.led_cross_pol);
+                resp.status = StatusCode::OK;
+                resp.message = "led_updated";
+            }
             break;
         }
 
@@ -289,7 +300,9 @@ bool parse_request_ndjson(std::string_view line, contract::RpcRequest& out) noex
     out = contract::RpcRequest{};
     double seq_val = 0.0;
     if (extract_json_number(line, "seq", seq_val) && seq_val >= 0.0) {
-        out.seq_id = static_cast<uint32_t>(seq_val);
+        out.seq_id = (seq_val >= static_cast<double>(UINT32_MAX))
+                         ? UINT32_MAX
+                         : static_cast<uint32_t>(seq_val);
     }
     std::string_view cmd_sv{};
     if (!extract_json_string(line, "cmd", cmd_sv)) {
@@ -326,16 +339,44 @@ bool parse_request_ndjson(std::string_view line, contract::RpcRequest& out) noex
     if (extract_json_number(line, "speed_deg_per_s", num)) {
         out.speed_deg_per_s = static_cast<float>(num);
     }
-    if (extract_json_number(line, "brightness", num)) {
-        if (num >= 0.0 && num <= 255.0) {
-            out.led_brightness = static_cast<uint8_t>(num);
+    if (extract_json_number(line, "speed_mm_per_s", num)) {
+        out.speed_mm_per_s = static_cast<float>(num);
+    }
+    if (extract_json_number(line, "led_brightness", num) ||
+        extract_json_number(line, "brightness", num)) {
+        if (num < -32768.0) {
+            out.led_brightness = -1;
+        } else if (num > 32767.0) {
+            out.led_brightness = 256;
+        } else {
+            out.led_brightness = static_cast<int16_t>(std::lround(num));
         }
     }
     bool bval = true;
-    if (extract_json_bool(line, "cross_pol", bval)) {
+    if (extract_json_bool(line, "led_cross_pol", bval) ||
+        extract_json_bool(line, "cross_pol", bval)) {
         out.led_cross_pol = bval;
     }
     return true;
+}
+
+std::string handle_ndjson_line(FirmwareController& controller, std::string_view line) {
+    contract::RpcRequest req{};
+    contract::RpcResponse resp{};
+    if (parse_request_ndjson(line, req)) {
+        resp = controller.dispatch_rpc(req);
+    } else {
+        double seq_val = 0.0;
+        if (extract_json_number(line, "seq", seq_val) && seq_val >= 0.0) {
+            resp.seq_id = (seq_val >= static_cast<double>(UINT32_MAX))
+                              ? UINT32_MAX
+                              : static_cast<uint32_t>(seq_val);
+        }
+        resp.status = contract::StatusCode::INVALID_COMMAND;
+        resp.state = controller.state();
+        resp.message = "invalid_ndjson_request";
+    }
+    return format_response_ndjson(resp);
 }
 
 }  // namespace twinforge::firmware
@@ -347,6 +388,7 @@ twinforge::firmware::FirmwareController g_controller{};
 #ifdef ARDUINO
 char g_rx_buf[twinforge::contract::kMaxFrameBytes];
 std::size_t g_rx_len = 0;
+bool g_rx_overflow = false;
 #endif
 }  // namespace
 
@@ -359,30 +401,28 @@ void setup() {
 
 void loop() {
 #ifdef ARDUINO
-    // Bounded NDJSON line reader (prevents unbounded heap growth / DoS)
+    // Bounded NDJSON line reader with true overflow latch (discards oversized frames until '\n')
     while (Serial.available() > 0) {
         const int ch = Serial.read();
-        if (ch < 0) break;
+        if (ch < 0 || ch == '\r') continue;
         if (ch == twinforge::contract::kFrameDelimiter) {
-            if (g_rx_len > 0) {
-                twinforge::contract::RpcRequest req{};
-                twinforge::contract::RpcResponse resp{};
-                if (twinforge::firmware::parse_request_ndjson(
-                        std::string_view(g_rx_buf, g_rx_len), req)) {
-                    resp = g_controller.dispatch_rpc(req);
-                } else {
-                    resp.status = twinforge::contract::StatusCode::INVALID_CMD;
-                    resp.state = g_controller.state();
-                    resp.message = "invalid_ndjson_request";
-                }
-                const auto out = twinforge::firmware::format_response_ndjson(resp);
+            if (g_rx_overflow) {
+                g_rx_overflow = false;
+                g_rx_len = 0;
+                const auto err_out = twinforge::firmware::handle_ndjson_line(g_controller, "");
+                Serial.print(err_out.c_str());
+            } else if (g_rx_len > 0) {
+                const auto out = twinforge::firmware::handle_ndjson_line(
+                    g_controller, std::string_view(g_rx_buf, g_rx_len));
                 Serial.print(out.c_str());
                 g_rx_len = 0;
             }
+        } else if (g_rx_overflow) {
+            // Discard remaining bytes of oversized frame until newline
         } else if (g_rx_len < sizeof(g_rx_buf) - 1u) {
             g_rx_buf[g_rx_len++] = static_cast<char>(ch);
         } else {
-            // Frame exceeded kMaxFrameBytes: discard until newline
+            g_rx_overflow = true;
             g_rx_len = 0;
         }
     }

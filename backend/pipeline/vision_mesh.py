@@ -335,6 +335,22 @@ def run_coacd_decomposition(
             )
         )
 
+    if not hulls:
+        fallback_tm = input_tm.convex_hull
+        fb_vol_cm3 = max(1e-4, abs(float(fallback_tm.volume)) * 1e6)
+        total_vol_cm3 = fb_vol_cm3
+        hulls.append(
+            CoacdHull(
+                index=0,
+                vertices=[
+                    [round(float(v[0]), 6), round(float(v[1]), 6), round(float(v[2]), 6)]
+                    for v in fallback_tm.vertices
+                ],
+                faces=[[int(f[0]), int(f[1]), int(f[2])] for f in fallback_tm.faces],
+                volume_cm3=round(fb_vol_cm3, 4),
+            )
+        )
+
     result = CoacdCollisionData(
         adapter_used=adapter_used,
         hull_count=len(hulls),

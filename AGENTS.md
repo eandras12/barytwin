@@ -1,4 +1,4 @@
-# AGENTS.md — TwinForge 3D Kötelező Működési Szabályzat
+# AGENTS.md — BaryTwin Kötelező Működési Szabályzat
 
 Minden agentnek és subagentnek **kötelező** betartania ezt a szabályzatot és az `AGENT_PROTOCOL.md` részletes előírásait.
 

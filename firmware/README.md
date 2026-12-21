@@ -1,6 +1,6 @@
-# TwinForge 3D — ESP32-S3 C++20 Firmware (V1.6)
+# BaryTwin — ESP32-S3 C++20 Firmware (V1.6)
 
-This directory contains the **V1.6 ESP32-S3 C++20 firmware drivers, protocol contract, and native host unit tests** for TwinForge 3D.
+This directory contains the **V1.6 ESP32-S3 C++20 firmware drivers, protocol contract, and native host unit tests** for BaryTwin.
 
 ## Files
 - `platformio.ini` — PlatformIO build config for `esp32-s3-devkitc-1` (8MB Octal PSRAM, C++20, native USB-CDC, pinned `lib_deps`).
@@ -19,11 +19,11 @@ All pins are verified at compile time (`static_assert`) to avoid:
 
 | Subsystem | Signal | GPIO | Notes |
 | :--- | :--- | :---: | :--- |
-| I2C Bus 0 (LSM6DSO IMU) | SDA / SCL | `8` / `9` | Table tilt angle (`0..40 deg`) |
-| I2C Bus 1 (MMC5983MA Mag) | SDA / SCL | `10` / `11` | Z-rail 18-bit magnetometer |
+| I2C Bus 0 (LSM6DSO / MPU6050 IMU) | SDA / SCL | `8` / `9` | Table tilt angle (`0..40 deg`, 100 kHz noise-immune I2C, auto-detected) |
+| I2C Bus 1 (MMC5983MA Mag) | SDA / SCL | `10` / `11` | Z-rail 18-bit magnetometer (100 kHz I2C, 50 ms bus timeout) |
 | 3× HX711 Load Cells | SCK / DOUT1..3 | `12` / `13, 14, 15` | Synchronized read; use 3.3V or level shifter |
-| Stepper 1 (Rotate 360°) | STEP / DIR | `16` / `17` | TMC2209 bidirectional (no slip ring) |
-| Stepper 2 (Tilt 0–40°) | STEP / DIR | `18` / `21` | TMC2209 worm-gear tilt |
+| Stepper 1 (Rotate 360°) | STEP / DIR | `16` / `17` | TMC2209 1:1 direct-drive flanged coupler |
+| Stepper 2 (Tilt 0–40°) | STEP / DIR | `18` / `21` | TMC2209 3:1 GT2 (`20T:60T`, `GT2-200mm` belt) |
 | Stepper 3 (Z-rail) | STEP / DIR | `38` / `39` | **Caveat (MED-01):** see below |
 | Common Stepper Enable | ENABLE | `40` | Active-low (`HIGH` = safe disable) |
 | Endstops | Tilt Home / Z Home | `4` / `5` | Active-low with `INPUT_PULLUP` |
@@ -44,17 +44,17 @@ Example request:
 
 Example response:
 ```json
-{"seq":1,"status":"OK","state":"IDLE","sensors":{"tilt_deg":15.0,"rotation_deg":0.0,"z_mm":0.0,"load_cells_g":[81.2,79.8,75.4],"mag_uT":[12.4,-3.1,44.8],"timestamp_ms":12450},"message":"ok"}
+{"seq":1,"status":"OK","state":"IDLE","sensors":{"tilt_deg":15.0,"rotation_deg":0.0,"z_mm":0.0,"load_cells_g":[81.2,79.8,75.4],"mag_uT":[12.4,-3.1,44.8],"accel_mps2":[2.538,0.0,9.472],"endstop_tilt_home":false,"endstop_z_home":true,"timestamp_ms":12450},"message":"moved_tilt"}
 ```
 
-## Binding to `backend/hardware/serial_bridge.py` (V1.2+)
+## Binding to `backend/hardware/serial_bridge.py`
 
-In V1.2+, `serial_bridge.py` will implement the same async hardware interface as `backend/hardware/mock_hardware.py` (`home()`, `tare()`, `move_tilt()`, `move_rotate()`, `move_z()`, `read_sensors()`, `set_led()`, `stop()`), translating each call into a sequenced NDJSON line over `pyserial` / `pyserial-asyncio` and validating `status == "OK"` and `seq` monotonicity before returning telemetry to `orchestrator.py`.
+`backend/hardware/serial_bridge.py` implements the sequenced NDJSON client (`home()`, `tare()`, `move_tilt()`, `move_rotate()`, `move_z()`, `read_sensors()`, `set_led()`, `stop()`) over `pyserial` (`PySerialTransport`) or in-process `LoopbackEsp32Transport`, validating `status == "OK"`, `seq` monotonicity, and per-command timeouts (`HOME`: `35 s`, `MOVE_ROTATE`: `20 s`, `MOVE_TILT`/`MOVE_Z`: `15 s`) before returning telemetry to `backend/pipeline/orchestrator.py`.
 
 ## Native C++20 Host Unit Tests
 
 Without installing PlatformIO, the full C++20 firmware driver suite, pin-safety `static_assert` guards, and RPC/NDJSON tests can be compiled and executed directly on macOS/Linux (compiling the binary to `/tmp` so no build artifacts enter Git):
 
 ```bash
-clang++ -std=c++20 -Wall -Wextra -Werror -DTWINFORGE_HOST_TEST -Ifirmware/include firmware/src/motion.cpp firmware/src/sensors.cpp firmware/src/main.cpp firmware/test/test_firmware_host.cpp -o /tmp/twinforge_fw_test && /tmp/twinforge_fw_test
+clang++ -std=c++20 -Wall -Wextra -Werror -DTWINFORGE_HOST_TEST -Ifirmware/include firmware/src/motion.cpp firmware/src/sensors.cpp firmware/src/main.cpp firmware/test/test_firmware_host.cpp -o /tmp/barytwin_fw_test && /tmp/barytwin_fw_test
 ```

@@ -1,6 +1,6 @@
 # AGENT_PROTOCOL.md — Részletes Működési Kézikönyv
 
-Ez a dokumentum rögzíti a **TwinForge 3D** projekt AI-First fejlesztési protokollját minden Lead Coordinator és subagent számára.
+Ez a dokumentum rögzíti a **BaryTwin** projekt AI-First fejlesztési protokollját minden Lead Coordinator és subagent számára.
 
 ## 1. Stage A–D Szerepkör-Mátrix & Zárási Folyamat
 

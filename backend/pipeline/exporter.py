@@ -89,7 +89,7 @@ def export_urdf(twin: DigitalTwinResult) -> str:
     mass = twin.physics_com.mass_kg
     pid = twin.profile_id
 
-    robot = ET.Element("robot", {"name": f"twinforge_{pid}"})
+    robot = ET.Element("robot", {"name": f"barytwin_{pid}"})
     link = ET.SubElement(robot, "link", {"name": f"{pid}_link"})
 
     inertial = ET.SubElement(link, "inertial")
@@ -143,7 +143,7 @@ def export_mjcf(twin: DigitalTwinResult) -> str:
     mu_k = max(0.01, float(twin.sim2real.mu_k_calibrated))
     pid = twin.profile_id
 
-    mj = ET.Element("mujoco", {"model": f"twinforge_{pid}"})
+    mj = ET.Element("mujoco", {"model": f"barytwin_{pid}"})
     ET.SubElement(mj, "compiler", {"angle": "radian"})
     ET.SubElement(mj, "option", {"gravity": "0 0 -9.80665", "timestep": "0.002"})
 

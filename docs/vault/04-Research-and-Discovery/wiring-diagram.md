@@ -1,11 +1,11 @@
 ---
-title: "TwinForge 3D — Laikusbarát Elektronikai Bekötési & Indítási Útmutató"
+title: "BaryTwin — Laikusbarát Elektronikai Bekötési & Indítási Útmutató"
 status: active
-last_updated: 2026-12-20
+last_updated: 2026-12-21
 tags: [twinforge, hardware, wiring, esp32-s3, power, tmc2209, hx711, beginner-guide]
 ---
 
-# TwinForge 3D — Laikusbarát Elektronikai Bekötési & Füstmentes Indítási Útmutató
+# BaryTwin — Laikusbarát Elektronikai Bekötési & Füstmentes Indítási Útmutató
 
 Vissza: [[00-MOC-Project-Hub]] | Nyomtatási útmutató: `cad/PRINT_AND_ASSEMBLY_GUIDE.md` | FabLab: [[fablab-equipment-inventory]]
 
@@ -78,16 +78,18 @@ Ezután kösd össze a 3 db `HX711` **jobb oldalát** az **ESP32-S3**-mal:
 - Mindhárom HX711 **`VCC`** → ESP32-S3 **`3V3`** *(NEM 5V!)*
 - Mindhárom HX711 **`GND`** → ESP32-S3 **`GND`**
 - Mindhárom HX711 **`SCK`** (közösen elágaztatva!) → ESP32-S3 **`GPIO 12`**
-- **1. HX711** (0°-os mérőcella) **`DT` / `DOUT`** → ESP32-S3 **`GPIO 13`**
-- **2. HX711** (120°-os mérőcella) **`DT` / `DOUT`** → ESP32-S3 **`GPIO 14`**
-- **3. HX711** (240°-os mérőcella) **`DT` / `DOUT`** → ESP32-S3 **`GPIO 15`**
+- **1. HX711** (`0°`-os mérőcella — **`+X` nyitott első oldal**) **`DT` / `DOUT`** → ESP32-S3 **`GPIO 13`**
+- **2. HX711** (`120°`-os mérőcella — **`-X / +Y` billentőmotor oldali sarok**) **`DT` / `DOUT`** → ESP32-S3 **`GPIO 14`**
+- **3. HX711** (`240°`-os mérőcella — **`-X / -Y` elektronika-tálca oldali sarok**) **`DT` / `DOUT`** → ESP32-S3 **`GPIO 15`**
+
+> 💡 **Zajcsökkentési tipp:** A 3 db `HX711` modult célszerű közvetlenül a `02_tilt_cradle` aljára/szélére rögzíteni a mérőcellák közelében (hogy a millivoltos analóg cellavezetékek rövidek maradjanak), a `01d_electronics_tray` (`102 × 56 mm` belső tér) pedig kényelmesen befogadja az **ESP32-S3 + 3× TMC2209 + LM2596** 5 panelt!
 
 - [ ] **Ellenőrzés:** Mindhárom HX711 `VCC` lába biztosan a **`3V3`** sínre megy, nem az 5V-ra!
 
 ---
 
 ### 3. SZAKASZ — Az IMU (Dőlésmérő) és az MMC5983MA (Magnetométer) bekötése
-Mindkettő 4-vezetékes I2C szenzor, külön-külön buszon, hogy ne zavarják egymást:
+Mindkettő 4-vezetékes I2C szenzor, külön-külön buszon (`100 kHz` zavarvédett órajelen, `50 ms` busz-timeouttal a 40 cm-es mozgó kábelek miatt!):
 
 **Asztal Dőlésmérő (`LSM6DSO` vagy olcsóbb `MPU6050 / GY-521`):**
 - `VCC` → ESP32-S3 **`3V3`**
@@ -107,8 +109,8 @@ Mindkettő 4-vezetékes I2C szenzor, külön-külön buszon, hogy ne zavarják e
 
 ### 4. SZAKASZ — A 2 db Végálláskapcsoló és a WS2812B LED-gyűrű
 **Végálláskapcsolók (Endstopok):** *(A mikrokapcsolón lévő 3 lábból a `C` / `COM` és az `NO` lábat használd — amelyik megnyomva zár!)*
-- **Billentés Home (0°):** egyik láb → ESP32-S3 **`GPIO 4`**, másik láb → **`GND`**
-- **Z-sín Home (z=0):** egyik láb → ESP32-S3 **`GPIO 5`**, másik láb → **`GND`**
+- **Billentés Home (0° — `01b` `-Y` torony belső oldalán):** egyik láb → ESP32-S3 **`GPIO 4`**, másik láb → **`GND`**
+- **Z-sín Home (z=0 — `06a` `+Y` tetején `2× M3×25 mm` távtartón):** egyik láb → ESP32-S3 **`GPIO 5`**, másik láb → **`GND`**
 
 **WS2812B LED-gyűrű:**
 - LED **`5V`** → `LM2596` **`OUT+` (5.00V)** *(NE az ESP32 3.3V-járól!)*
@@ -150,4 +152,4 @@ Kövesd szigorúan ezt a sorrendet:
 - [ ] **2. Csak USB-C (12V tápegység még KIHÚZVA!):** Dugd össze az ESP32-S3-at a Mac-eddel USB-C kábellel. Az ESP32 kék/piros LED-je kigyullad, semmi nem forrósodik.
 - [ ] **3. Szenzor-teszt USB-n:** Nyisd meg a soros monitort (`921600 baud`), és küldd el: `{"seq":1,"cmd":"READ_SENSORS"}`. Ellenőrizd, hogy jön vissza JSON válasz, és ha ujjal megnyomod az endstopokat, `true`-ra váltanak!
 - [ ] **4. 12V bekapcsolása & `HOME` ujj-teszt:** Ellenőrizd, hogy mindhárom motor be van dugva, dugd be a 12V-ot, majd küldd el a `{"seq":2,"cmd":"HOME"}` parancsot! Először **ujjal nyomd meg az endstopot**, hogy lásd, a motor azonnal megáll!
-- [ ] **5. TwinForge 3D Web UI indítása:** Futtasd a terminálban a `./scripts/dev.sh` parancsot, nyisd meg a `http://127.0.0.1:5173/` oldalt, a jobb oldali panelen válts **`ESP32 SERIAL`** módra, válaszd ki a `/dev/cu.usbmodem...` portot, kattints a **`Connect`** gombra, és kész is a saját Real2Sim Fizikai Digitális Iker Szkennered!
+- [ ] **5. BaryTwin Web UI indítása & Fázis 0 üres-asztal tára:** Futtasd a terminálban a `./scripts/dev.sh` parancsot, nyisd meg a `http://127.0.0.1:5173/` oldalt, a jobb oldali panelen válts **`ESP32 SERIAL`** módra, válaszd ki a `/dev/cu.usbmodem...` portot és kattints a **`Connect`** gombra. **ÜRES asztallal** kattints a **`Zero Empty Table (Phase 0)`** gombra (felveszi a 5 szögű billentési tárát + a 72 pontos 3D mágneses háttérteret!), majd tedd rá a mérendő tárgyat és nyomd meg a **`Run Scan`** gombot!

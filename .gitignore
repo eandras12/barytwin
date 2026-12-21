@@ -18,7 +18,8 @@ private/
 data/raw/
 **/data/raw/
 
-# Obsidian local UI state (matches nested vaults like docs/vault/.obsidian/)
+# Obsidian local UI state (matches root and nested vaults like docs/vault/.obsidian/)
+.obsidian/
 **/.obsidian/workspace.json
 **/.obsidian/workspace-mobile.json
 **/.obsidian/workspace*.json

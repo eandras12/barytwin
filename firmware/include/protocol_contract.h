@@ -61,7 +61,7 @@ struct Pinout {
     static constexpr uint8_t kStepperRotateStep = 16;
     static constexpr uint8_t kStepperRotateDir = 17;
 
-    // Stepper 2 (TMC2209): Table 0..40 deg worm-gear tilt
+    // Stepper 2 (TMC2209): Table 0..40 deg 3:1 GT2 belt tilt (20T:60T)
     static constexpr uint8_t kStepperTiltStep = 18;
     static constexpr uint8_t kStepperTiltDir = 21;
 
@@ -235,7 +235,8 @@ struct RpcRequest {
     float target_deg = 0.0f;       // Used by MOVE_TILT (0..40) and MOVE_ROTATE (-360..360)
     float target_mm = 0.0f;        // Used by MOVE_Z (0..180)
     float speed_deg_per_s = 10.0f; // Optional angular velocity limit
-    uint8_t led_brightness = 0;    // Used by SET_LED (0..255)
+    float speed_mm_per_s = 20.0f;  // Optional Z-rail linear velocity limit
+    int16_t led_brightness = 0;    // Used by SET_LED (valid 0..255; outside -> OUT_OF_RANGE)
     bool led_cross_pol = true;     // Cross-polarization illumination mode
 };
 

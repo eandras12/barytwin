@@ -305,7 +305,7 @@ def test_ac4_gemini_analyzer_offline_and_mocked_rest_api(monkeypatch: pytest.Mon
     offline = analyze_digital_twin(sample_context)
     assert isinstance(offline, AiAnalysisResult)
     assert offline.provider == "offline_heuristic"
-    assert offline.model == "twinforge-physics-rules-v1"
+    assert offline.model == "barytwin-physics-rules-v1"
     assert offline.hidden_metal_alert is True
     assert offline.friction_risk_level == "medium"
     assert len(offline.engineering_notes) >= 3

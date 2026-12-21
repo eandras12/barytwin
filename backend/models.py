@@ -1,4 +1,4 @@
-"""Pydantic v2 data contracts for TwinForge 3D Vertical Slice 1.
+"""Pydantic v2 data contracts for BaryTwin (V1.6).
 
 Coordinate frame: right-handed Z-up in SI units (meters, kilograms, radians,
 Tesla internally / microtesla in API, A*m^2 for magnetic dipole moment).
@@ -178,7 +178,15 @@ class HardwareStatusResponse(BaseModel):
     mode: HardwareMode
     active_port: Optional[str] = None
     connected: bool
+    calibrated: bool = False
     available_ports: list[SerialPortInfo]
+
+
+class HardwareCalibrationResponse(BaseModel):
+    calibrated: bool
+    tilt_points: int
+    magnetic_points: int
+    message: str
 
 
 class HardwareModeRequest(BaseModel):

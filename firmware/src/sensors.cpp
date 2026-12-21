@@ -7,6 +7,12 @@
 #ifdef ARDUINO
 #include <Arduino.h>
 #include <Wire.h>
+#if __has_include(<FastLED.h>)
+#include <FastLED.h>
+#define BARYTWIN_USE_FASTLED 1
+#else
+#define BARYTWIN_USE_FASTLED 0
+#endif
 #else
 namespace {
 constexpr uint8_t kGpioInput = 0x01;
@@ -31,6 +37,14 @@ constexpr uint8_t kLevelLow = LOW;
 constexpr uint8_t kPinModeOutput = kGpioOutput;
 constexpr uint8_t kPinModeInput = kGpioInput;
 constexpr uint8_t kLevelLow = kGpioLow;
+#endif
+
+#ifdef ARDUINO
+#if BARYTWIN_USE_FASTLED
+CRGB g_led_ring[twinforge::sensors::kLedRingPixelCount];
+#elif defined(ESP32) && (!defined(ESP_ARDUINO_VERSION_MAJOR) || (ESP_ARDUINO_VERSION_MAJOR < 3))
+rmt_obj_t* g_rmt_led = nullptr;
+#endif
 #endif
 
 constexpr float kRadToDeg = 57.29577951308232f;
@@ -79,6 +93,33 @@ std::array<float, 3> compute_mmc5983ma_set_reset_uT(
     };
 }
 
+std::array<float, 3> unpack_lsm6dso_accel_mps2(const uint8_t raw[6]) noexcept {
+    constexpr float kLsbToMps2 = 0.000061f * contract::kGravityMps2;
+    auto le_i16 = [&](int idx) -> int16_t {
+        return static_cast<int16_t>(
+            (static_cast<uint16_t>(raw[idx + 1]) << 8) | static_cast<uint16_t>(raw[idx]));
+    };
+    return {le_i16(0) * kLsbToMps2, le_i16(2) * kLsbToMps2, le_i16(4) * kLsbToMps2};
+}
+
+std::array<float, 3> unpack_mpu6050_accel_mps2(const uint8_t raw[6]) noexcept {
+    constexpr float kLsbToMps2 = contract::kGravityMps2 / 16384.0f;
+    auto be_i16 = [&](int idx) -> int16_t {
+        return static_cast<int16_t>(
+            (static_cast<uint16_t>(raw[idx]) << 8) | static_cast<uint16_t>(raw[idx + 1]));
+    };
+    return {be_i16(0) * kLsbToMps2, be_i16(2) * kLsbToMps2, be_i16(4) * kLsbToMps2};
+}
+
+std::array<uint8_t, 3> encode_ws2812b_grb(uint8_t brightness, bool cross_pol) noexcept {
+    // Cross-polarized illumination uses neutral cool-white for balanced RGB photogrammetry;
+    // non-cross-pol preview mode uses slightly warmer white at identical luminance ceiling.
+    const uint8_t g = brightness;
+    const uint8_t r = brightness;
+    const uint8_t b = cross_pol ? brightness : static_cast<uint8_t>((static_cast<uint16_t>(brightness) * 204u) / 255u);
+    return {g, r, b};
+}
+
 void SensorHub::init() noexcept {
     using contract::Pinout;
 
@@ -94,9 +135,75 @@ void SensorHub::init() noexcept {
     digitalWrite(Pinout::kLedRingData, kLevelLow);
 
 #ifdef ARDUINO
-    // Dual independent I2C buses: Bus 0 = LSM6DSO IMU, Bus 1 = MMC5983MA Mag
-    Wire.begin(Pinout::kI2c0ImuSda, Pinout::kI2c0ImuScl, 400000);
-    Wire1.begin(Pinout::kI2c1MagSda, Pinout::kI2c1MagScl, 400000);
+    // Dual independent I2C buses at noise-immune 100 kHz with 50 ms recovery timeout
+    // (protects 35-45 cm moving jumper cables next to 12 V NEMA17 stepper leads from EMI NACKs/lockups)
+    Wire.begin(Pinout::kI2c0ImuSda, Pinout::kI2c0ImuScl, 100000);
+    Wire.setTimeOut(50);
+    Wire1.begin(Pinout::kI2c1MagSda, Pinout::kI2c1MagScl, 100000);
+    Wire1.setTimeOut(50);
+
+    // Auto-detect IMU on I2C0: SparkFun/generic LSM6DSO (0x6B/0x6A) or budget MPU6050 (0x68/0x69)
+    auto read_reg8 = [](uint8_t addr, uint8_t reg, uint8_t& val) -> bool {
+        Wire.beginTransmission(addr);
+        Wire.write(reg);
+        if (Wire.endTransmission(false) != 0 || Wire.requestFrom(addr, static_cast<uint8_t>(1)) != 1) {
+            return false;
+        }
+        val = static_cast<uint8_t>(Wire.read());
+        return true;
+    };
+    uint8_t who = 0;
+    if (read_reg8(kLsm6dsoI2cAddrSparkFun, kLsm6dsoRegWhoAmI, who) && who == kLsm6dsoWhoAmIVal) {
+        imu_chip_ = ImuChipType::LSM6DSO;
+        lsm6dso_addr_ = kLsm6dsoI2cAddrSparkFun;
+    } else if (read_reg8(kLsm6dsoI2cAddrAlt, kLsm6dsoRegWhoAmI, who) && who == kLsm6dsoWhoAmIVal) {
+        imu_chip_ = ImuChipType::LSM6DSO;
+        lsm6dso_addr_ = kLsm6dsoI2cAddrAlt;
+    } else if (read_reg8(kMpu6050I2cAddrPrimary, kMpu6050RegWhoAmI, who) &&
+               (who == kMpu6050WhoAmIVal || who == 0x70 || who == 0x71)) {
+        imu_chip_ = ImuChipType::MPU6050;
+        lsm6dso_addr_ = kMpu6050I2cAddrPrimary;
+    } else if (read_reg8(kMpu6050I2cAddrAlt, kMpu6050RegWhoAmI, who) &&
+               (who == kMpu6050WhoAmIVal || who == 0x70 || who == 0x71)) {
+        imu_chip_ = ImuChipType::MPU6050;
+        lsm6dso_addr_ = kMpu6050I2cAddrAlt;
+    } else {
+        imu_chip_ = ImuChipType::LSM6DSO;
+        lsm6dso_addr_ = kLsm6dsoI2cAddrSparkFun;
+    }
+
+    if (imu_chip_ == ImuChipType::LSM6DSO) {
+        // Wake LSM6DSO accelerometer from power-down (BDU=1, IF_INC=1, ODR=104Hz, +/-2g)
+        Wire.beginTransmission(lsm6dso_addr_);
+        Wire.write(kLsm6dsoRegCtrl3C);
+        Wire.write(kLsm6dsoCtrl3CBduIfInc);
+        Wire.endTransmission();
+
+        Wire.beginTransmission(lsm6dso_addr_);
+        Wire.write(kLsm6dsoRegCtrl1Xl);
+        Wire.write(kLsm6dsoCtrl1Xl104Hz2g);
+        Wire.endTransmission();
+    } else {
+        // Wake MPU6050 from sleep mode (PWR_MGMT_1 = 0x00, default +/-2g accel)
+        Wire.beginTransmission(lsm6dso_addr_);
+        Wire.write(kMpu6050RegPwrMgmt1);
+        Wire.write(static_cast<uint8_t>(0x00));
+        Wire.endTransmission();
+    }
+
+#if BARYTWIN_USE_FASTLED
+    FastLED.addLeds<WS2812B, Pinout::kLedRingData, GRB>(g_led_ring, kLedRingPixelCount);
+    FastLED.clear(true);
+#elif defined(ESP32) && defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
+    // ESP32 Arduino Core 3.x hardware RMT peripheral (10 MHz tick = 100 ns)
+    rmtInit(Pinout::kLedRingData, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_1, 10000000);
+#elif defined(ESP32)
+    // ESP32 Arduino Core 2.x (e.g., PlatformIO espressif32 @ 6.9.0) hardware RMT API
+    g_rmt_led = rmtInit(Pinout::kLedRingData, RMT_TX_MODE, RMT_MEM_64);
+    if (g_rmt_led != nullptr) {
+        rmtSetTick(g_rmt_led, 100.0f);
+    }
+#endif
 #endif
 }
 
@@ -115,9 +222,11 @@ std::array<int32_t, contract::kLoadCellCount> SensorHub::read_hx711_raw_sync() n
     }
 
     if (wait_us >= kMaxWaitUs) {
-        // Channel failed to assert data-ready within 200 ms: return tare baseline instead of garbage
+        // Channel failed to assert data-ready within 200 ms: flag fault & return tare baseline safely
+        last_hx711_ok_ = false;
         return tare_offsets_;
     }
+    last_hx711_ok_ = true;
 
     std::array<uint32_t, contract::kLoadCellCount> raw = {0u, 0u, 0u};
     for (int bit = 0; bit < 24; ++bit) {
@@ -132,10 +241,12 @@ std::array<int32_t, contract::kLoadCellCount> SensorHub::read_hx711_raw_sync() n
         delayMicroseconds(1);
     }
 
-    // 25th pulse selects Channel A, Gain 128 for next conversion.
+    // 25th pulse selects Channel A, Gain 128 for next conversion (interrupt-guarded <60 us).
+    noInterrupts();
     digitalWrite(Pinout::kHx711Sck, kLevelHigh);
     delayMicroseconds(1);
     digitalWrite(Pinout::kHx711Sck, kLevelLow);
+    interrupts();
     delayMicroseconds(1);
 
     std::array<int32_t, contract::kLoadCellCount> signed_counts{};
@@ -187,22 +298,18 @@ std::array<float, contract::kLoadCellCount> SensorHub::read_load_cells_g() noexc
 
 std::array<float, 3> SensorHub::read_accel_mps2() noexcept {
 #ifdef ARDUINO
-    // LSM6DSO I2C0 (0x6A): read 6 bytes starting at OUTX_L_A (0x28), +/-2g (0.061 mg/LSB)
-    constexpr uint8_t kLsm6dsoAddr = 0x6A;
-    constexpr uint8_t kOutXL = 0x28;
-    constexpr float kLsbToMps2 = 0.000061f * 9.80665f;
-    Wire.beginTransmission(kLsm6dsoAddr);
-    Wire.write(kOutXL);
-    if (Wire.endTransmission(false) == 0 && Wire.requestFrom(kLsm6dsoAddr, static_cast<uint8_t>(6)) == 6) {
-        auto read_i16 = []() -> int16_t {
-            const uint8_t lo = static_cast<uint8_t>(Wire.read());
-            const uint8_t hi = static_cast<uint8_t>(Wire.read());
-            return static_cast<int16_t>((static_cast<uint16_t>(hi) << 8) | lo);
-        };
-        const int16_t ax = read_i16();
-        const int16_t ay = read_i16();
-        const int16_t az = read_i16();
-        return {ax * kLsbToMps2, ay * kLsbToMps2, az * kLsbToMps2};
+    // Read 6 accel bytes from auto-detected IMU (LSM6DSO 0x28 LE or MPU6050 0x3B BE)
+    const uint8_t reg = (imu_chip_ == ImuChipType::LSM6DSO)
+                            ? static_cast<uint8_t>(0x28)
+                            : kMpu6050RegAccelXoutH;
+    Wire.beginTransmission(lsm6dso_addr_);
+    Wire.write(reg);
+    if (Wire.endTransmission(false) == 0 && Wire.requestFrom(lsm6dso_addr_, static_cast<uint8_t>(6)) == 6) {
+        uint8_t raw[6];
+        for (int i = 0; i < 6; ++i) raw[i] = static_cast<uint8_t>(Wire.read());
+        return (imu_chip_ == ImuChipType::LSM6DSO)
+                   ? unpack_lsm6dso_accel_mps2(raw)
+                   : unpack_mpu6050_accel_mps2(raw);
     }
 #endif
     return sim_accel_mps2_;
@@ -223,7 +330,7 @@ std::array<float, 3> SensorHub::read_mag_uT() noexcept {
         Wire1.write(kRegCtrl0);
         Wire1.write(set_reset_cmd);  // SET=0x08 or RESET=0x10
         if (Wire1.endTransmission() != 0) return false;
-        delayMicroseconds(500);
+        delayMicroseconds(1000);  // >= 1 ms MEMSIC charge-pump capacitor settle margin
         Wire1.beginTransmission(kMmcAddr);
         Wire1.write(kRegCtrl0);
         Wire1.write(static_cast<uint8_t>(0x01));  // TM_M trigger
@@ -260,8 +367,44 @@ void SensorHub::set_led(uint8_t brightness, bool cross_pol) noexcept {
     led_brightness_ = brightness;
     led_cross_pol_ = cross_pol;
 #ifdef ARDUINO
-    // FastLED / WS2812B channel update on Pinout::kLedRingData
+    const auto grb = encode_ws2812b_grb(brightness, cross_pol);
+#if BARYTWIN_USE_FASTLED
+    // FastLED expects RGB ordering (color order GRB is handled by template parameter)
+    const CRGB color(grb[1], grb[0], grb[2]);
+    for (std::size_t p = 0; p < kLedRingPixelCount; ++p) {
+        g_led_ring[p] = color;
+    }
+    FastLED.show();
+#elif defined(ESP32)
+    // Hardware RMT 800 kHz WS2812B bitstream (100 ns/tick):
+    //   '0' bit: 0.4 us HIGH (4 ticks), 0.8 us LOW (8 ticks)
+    //   '1' bit: 0.8 us HIGH (8 ticks), 0.5 us LOW (5 ticks)
+    rmt_data_t symbols[kLedRingPixelCount * 24];
+    std::size_t idx = 0;
+    for (std::size_t p = 0; p < kLedRingPixelCount; ++p) {
+        for (int ch = 0; ch < 3; ++ch) {
+            const uint8_t byte_val = grb[static_cast<std::size_t>(ch)];
+            for (int bit = 7; bit >= 0; --bit) {
+                const bool one = ((byte_val >> bit) & 0x01u) != 0u;
+                symbols[idx].level0 = 1;
+                symbols[idx].duration0 = one ? 8 : 4;
+                symbols[idx].level1 = 0;
+                symbols[idx].duration1 = one ? 5 : 8;
+                ++idx;
+            }
+        }
+    }
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
+    rmtWrite(contract::Pinout::kLedRingData, symbols, idx, RMT_WAIT_FOR_EVER);
+#else
+    if (g_rmt_led != nullptr) {
+        rmtWriteBlocking(g_rmt_led, symbols, idx);
+    }
+#endif
+#else
+    (void)grb;
     digitalWrite(contract::Pinout::kLedRingData, brightness > 0 ? kLevelHigh : kLevelLow);
+#endif
 #endif
 }
 

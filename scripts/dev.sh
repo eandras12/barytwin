@@ -4,12 +4,22 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-UVICORN_BIN="${REPO_ROOT}/backend/.venv/bin/uvicorn"
+PYTHON_BIN="${REPO_ROOT}/backend/.venv/bin/python"
 FRONTEND_DIR="${REPO_ROOT}/frontend"
 FRONTEND_MODULES="${FRONTEND_DIR}/node_modules"
 
-if [[ ! -x "${UVICORN_BIN}" ]]; then
-  echo "Error: Backend virtual environment not found at ${UVICORN_BIN}" >&2
+if [[ -f "${REPO_ROOT}/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "${REPO_ROOT}/.env"
+  set +a
+fi
+
+BACKEND_HOST="${BARYTWIN_BACKEND_HOST:-${TWINFORGE_BACKEND_HOST:-127.0.0.1}}"
+BACKEND_PORT="${BARYTWIN_BACKEND_PORT:-${TWINFORGE_BACKEND_PORT:-8000}}"
+
+if [[ ! -x "${PYTHON_BIN}" ]]; then
+  echo "Error: Backend virtual environment not found at ${PYTHON_BIN}" >&2
   echo "Set it up with:" >&2
   echo "  python3 -m venv backend/.venv" >&2
   echo "  backend/.venv/bin/pip install -r backend/requirements.txt" >&2
@@ -34,7 +44,7 @@ cleanup() {
   CLEANING_UP=1
 
   echo ""
-  echo "Shutting down TwinForge 3D services..."
+  echo "Shutting down BaryTwin services..."
 
   if [[ -n "${FRONTEND_PID}" ]] && kill -0 "${FRONTEND_PID}" 2>/dev/null; then
     pkill -TERM -P "${FRONTEND_PID}" 2>/dev/null || true
@@ -52,14 +62,14 @@ cleanup() {
 
 trap cleanup INT TERM EXIT
 
-echo "Starting TwinForge 3D Backend (FastAPI) on http://127.0.0.1:8000 ..."
+echo "Starting BaryTwin Backend (FastAPI) on http://${BACKEND_HOST}:${BACKEND_PORT} ..."
 (
   cd "${REPO_ROOT}"
-  exec "${UVICORN_BIN}" backend.main:app --host 127.0.0.1 --port 8000 --reload
+  exec "${PYTHON_BIN}" -m uvicorn backend.main:app --host "${BACKEND_HOST}" --port "${BACKEND_PORT}" --reload
 ) &
 BACKEND_PID=$!
 
-echo "Starting TwinForge 3D Frontend (Vite) on http://127.0.0.1:5173 ..."
+echo "Starting BaryTwin Frontend (Vite) on http://127.0.0.1:5173 ..."
 (
   cd "${FRONTEND_DIR}"
   exec npm run dev -- --host 127.0.0.1 --port 5173
@@ -67,10 +77,10 @@ echo "Starting TwinForge 3D Frontend (Vite) on http://127.0.0.1:5173 ..."
 FRONTEND_PID=$!
 
 echo ""
-echo "TwinForge 3D is running:"
+echo "BaryTwin is running:"
 echo "  Frontend UI : http://127.0.0.1:5173"
-echo "  Backend API : http://127.0.0.1:8000"
-echo "  OpenAPI Docs: http://127.0.0.1:8000/docs"
+echo "  Backend API : http://${BACKEND_HOST}:${BACKEND_PORT}"
+echo "  OpenAPI Docs: http://${BACKEND_HOST}:${BACKEND_PORT}/docs"
 echo ""
 echo "Press Ctrl+C to stop both services."
 
@@ -78,5 +88,5 @@ echo "Press Ctrl+C to stop both services."
 while kill -0 "${BACKEND_PID}" 2>/dev/null && kill -0 "${FRONTEND_PID}" 2>/dev/null; do
   sleep 1
 done
-echo "One of the TwinForge 3D services exited; shutting down the other..." >&2
+echo "One of the BaryTwin services exited; shutting down the other..." >&2
 exit 1

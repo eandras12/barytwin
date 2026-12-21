@@ -5,40 +5,40 @@
     "under_8h_mobilis_limit": true,
     "bbox_mm": [
       330.0,
-      236.0,
+      300.0,
       5.0
     ],
-    "volume_cm3": 388.03,
+    "volume_cm3": 493.57,
     "watertight": true,
     "step": "cad/exports/01a_base_deck_laser.step",
     "stl": "cad/exports/01a_base_deck_laser.stl",
     "3mf": "cad/exports/01a_base_deck_laser.3mf"
   },
   "01b_trunnion_post": {
-    "machine": "Craftbot FLOW IDEX (print 2x, ~1.2h each)",
-    "est_hours": 1.2,
+    "machine": "Craftbot FLOW IDEX (print 2x, ~1.8h each)",
+    "est_hours": 1.8,
     "under_8h_mobilis_limit": true,
     "bbox_mm": [
-      60.0,
+      70.0,
       26.0,
-      69.0
+      105.0
     ],
-    "volume_cm3": 37.53,
+    "volume_cm3": 65.63,
     "watertight": true,
     "step": "cad/exports/01b_trunnion_post.step",
     "stl": "cad/exports/01b_trunnion_post.stl",
     "3mf": "cad/exports/01b_trunnion_post.3mf"
   },
   "01c_tilt_motor_bracket": {
-    "machine": "Craftbot FLOW IDEX (~1.5h)",
-    "est_hours": 1.5,
+    "machine": "Craftbot FLOW IDEX (~2.2h)",
+    "est_hours": 2.2,
     "under_8h_mobilis_limit": true,
     "bbox_mm": [
       52.0,
       24.0,
-      52.0
+      92.0
     ],
-    "volume_cm3": 27.5,
+    "volume_cm3": 47.62,
     "watertight": true,
     "step": "cad/exports/01c_tilt_motor_bracket.step",
     "stl": "cad/exports/01c_tilt_motor_bracket.stl",
@@ -64,26 +64,26 @@
     "est_hours": 5.5,
     "under_8h_mobilis_limit": true,
     "bbox_mm": [
-      176.0,
-      166.0,
+      172.0,
+      186.0,
       32.0
     ],
-    "volume_cm3": 226.42,
+    "volume_cm3": 241.6,
     "watertight": true,
     "step": "cad/exports/02_tilt_cradle.step",
     "stl": "cad/exports/02_tilt_cradle.stl",
     "3mf": "cad/exports/02_tilt_cradle.3mf"
   },
   "03_loadcell_spider": {
-    "machine": "Craftbot FLOW IDEX (~2.8h)",
-    "est_hours": 2.8,
+    "machine": "Craftbot FLOW IDEX (~2.2h)",
+    "est_hours": 2.2,
     "under_8h_mobilis_limit": true,
     "bbox_mm": [
-      140.03,
-      161.69,
-      18.0
+      137.58,
+      153.49,
+      10.0
     ],
-    "volume_cm3": 103.77,
+    "volume_cm3": 64.28,
     "watertight": true,
     "step": "cad/exports/03_loadcell_spider.step",
     "stl": "cad/exports/03_loadcell_spider.stl",
@@ -98,7 +98,7 @@
       162.0,
       12.0
     ],
-    "volume_cm3": 189.04,
+    "volume_cm3": 189.14,
     "watertight": true,
     "step": "cad/exports/04_turntable_platter.step",
     "stl": "cad/exports/04_turntable_platter.stl",
@@ -120,60 +120,60 @@
     "3mf": "cad/exports/05_slip_insert_frame.3mf"
   },
   "06a_z_base_block": {
-    "machine": "Craftbot FLOW IDEX (~2.2h)",
-    "est_hours": 2.2,
+    "machine": "Craftbot FLOW IDEX (~2.8h, upside-down)",
+    "est_hours": 2.8,
     "under_8h_mobilis_limit": true,
     "bbox_mm": [
       70.0,
-      80.0,
-      24.0
+      94.0,
+      52.0
     ],
-    "volume_cm3": 121.19,
+    "volume_cm3": 175.13,
     "watertight": true,
     "step": "cad/exports/06a_z_base_block.step",
     "stl": "cad/exports/06a_z_base_block.stl",
     "3mf": "cad/exports/06a_z_base_block.3mf"
   },
   "06c_z_top_cap": {
-    "machine": "Craftbot FLOW IDEX (~1.5h)",
-    "est_hours": 1.5,
+    "machine": "Craftbot FLOW IDEX (~1.8h)",
+    "est_hours": 1.8,
     "under_8h_mobilis_limit": true,
     "bbox_mm": [
       58.0,
-      64.0,
+      84.0,
       20.0
     ],
-    "volume_cm3": 64.12,
+    "volume_cm3": 87.32,
     "watertight": true,
     "step": "cad/exports/06c_z_top_cap.step",
     "stl": "cad/exports/06c_z_top_cap.stl",
     "3mf": "cad/exports/06c_z_top_cap.3mf"
   },
   "06b_mag_carriage": {
-    "machine": "Craftbot FLOW IDEX / Formlabs 3B+ (~1.5h)",
-    "est_hours": 1.5,
+    "machine": "Craftbot FLOW IDEX / Formlabs 3B+ (~1.8h)",
+    "est_hours": 1.8,
     "under_8h_mobilis_limit": true,
     "bbox_mm": [
-      69.0,
-      60.0,
+      67.5,
+      84.0,
       26.0
     ],
-    "volume_cm3": 41.02,
+    "volume_cm3": 56.75,
     "watertight": true,
     "step": "cad/exports/06b_mag_carriage.step",
     "stl": "cad/exports/06b_mag_carriage.stl",
     "3mf": "cad/exports/06b_mag_carriage.3mf"
   },
   "07_led_ring_and_phone_mount": {
-    "machine": "Craftbot FLOW IDEX (~3.8h, flipped)",
+    "machine": "Craftbot FLOW IDEX (~3.8h, upright)",
     "est_hours": 3.8,
     "under_8h_mobilis_limit": true,
     "bbox_mm": [
-      234.0,
+      228.5,
       246.0,
       16.0
     ],
-    "volume_cm3": 173.06,
+    "volume_cm3": 183.87,
     "watertight": true,
     "step": "cad/exports/07_led_ring_and_phone_mount.step",
     "stl": "cad/exports/07_led_ring_and_phone_mount.stl",
@@ -190,5 +190,14 @@
       "dxf": "cad/exports/05_slip_insert_laser_r12.dxf",
       "svg": "cad/exports/05_slip_insert_laser.svg"
     }
+  },
+  "metrology": {
+    "load_cell_radius_mm": 75.0,
+    "load_cell_z_offset_mm": 41.25,
+    "mag_sensor_radius_mm": 95.0,
+    "mag_sensor_azimuth_deg": 180.0,
+    "z_home_offset_mm": 36.9,
+    "trunnion_axis_z_mm": 92.0,
+    "gt2_belt_center_distance_mm": 58.52
   }
 }

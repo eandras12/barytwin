@@ -102,7 +102,7 @@ def _points_inside_mesh_winding(
         )
         omega = 2.0 * np.arctan2(num, den)
         winding = np.sum(omega, axis=1) / (4.0 * np.pi)
-        out[start : start + chunk_size] = winding > 0.5
+        out[start : start + chunk_size] = np.abs(winding) > 0.5
     return out
 
 
@@ -199,15 +199,22 @@ def synthesize_grasps(
             chord_pts.reshape(-1, 3), vertices, faces
         ).reshape(len(p1), len(fracs))
         solid_mask = np.all(inside, axis=1)
-        if np.any(solid_mask):
-            p1 = p1[solid_mask]
-            p2 = p2[solid_mask]
-            n1 = n1[solid_mask]
-            n2 = n2[solid_mask]
-            u = u[solid_mask]
-            widths = widths[solid_mask]
-            cos_a1 = cos_a1[solid_mask]
-            cos_a2 = cos_a2[solid_mask]
+        if not np.any(solid_mask):
+            return GraspSynthesisResult(
+                gripper_surface=gripper_surface,
+                mu_s=mu_s,
+                friction_cone_half_angle_deg=round(alpha_max_deg, 3),
+                candidates=[],
+                best_grasp=None,
+            )
+        p1 = p1[solid_mask]
+        p2 = p2[solid_mask]
+        n1 = n1[solid_mask]
+        n2 = n2[solid_mask]
+        u = u[solid_mask]
+        widths = widths[solid_mask]
+        cos_a1 = cos_a1[solid_mask]
+        cos_a2 = cos_a2[solid_mask]
 
     # Perpendicular moment arm d_perp from CoM to the grasp axis
     v = com[None, :] - p1

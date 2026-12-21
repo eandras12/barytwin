@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   DigitalTwinResult,
   ExportFormat,
+  HardwareCalibrationResponse,
   HardwareMode,
   HardwareModeResponse,
   HardwareStatusResponse,
@@ -31,6 +32,7 @@ export interface UseTwinBackendReturn {
   hardwareMessage: string | null;
   hardwareFallbackUsed: boolean;
   isSwitchingHardware: boolean;
+  isCalibratingHardware: boolean;
   wsStatus: WsStatus;
   isLoading: boolean;
   isScanning: boolean;
@@ -39,6 +41,7 @@ export interface UseTwinBackendReturn {
   refreshLatest: () => Promise<void>;
   refreshPorts: () => Promise<void>;
   switchHardwareMode: (mode: HardwareMode, port?: string | null) => Promise<void>;
+  calibrateEmptyTable: () => Promise<void>;
   getExportUrl: (fmt: ExportFormat) => string;
 }
 
@@ -47,6 +50,18 @@ const DEFAULT_PROFILES: ProfileInfo[] = [
   { id: 'gaming_mouse', name: 'Gaming Mouse (Asymmetric CoM + Magnet)' },
   { id: 'l_bracket', name: 'CNC L-Bracket (Concave + Steel Dowel)' },
 ];
+
+async function extractErrorDetail(res: Response, fallback: string): Promise<string> {
+  try {
+    const errBody = (await res.json()) as { detail?: string };
+    if (typeof errBody.detail === 'string' && errBody.detail.trim()) {
+      return errBody.detail;
+    }
+  } catch {
+    // Non-JSON error body; keep fallback
+  }
+  return fallback;
+}
 
 export function useTwinBackend(): UseTwinBackendReturn {
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -57,6 +72,7 @@ export function useTwinBackend(): UseTwinBackendReturn {
   const [hardwareMessage, setHardwareMessage] = useState<string | null>(null);
   const [hardwareFallbackUsed, setHardwareFallbackUsed] = useState<boolean>(false);
   const [isSwitchingHardware, setIsSwitchingHardware] = useState<boolean>(false);
+  const [isCalibratingHardware, setIsCalibratingHardware] = useState<boolean>(false);
   const [wsStatus, setWsStatus] = useState<WsStatus>('connecting');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isScanning, setIsScanning] = useState<boolean>(false);
@@ -119,7 +135,9 @@ export function useTwinBackend(): UseTwinBackendReturn {
           }),
         });
         if (!res.ok) {
-          throw new Error(`HTTP ${res.status} switching hardware mode`);
+          throw new Error(
+            await extractErrorDetail(res, `HTTP ${res.status} switching hardware mode`)
+          );
         }
         const data = (await res.json()) as HardwareModeResponse;
         if (mountedRef.current && reqId === hwReqIdRef.current) {
@@ -127,6 +145,7 @@ export function useTwinBackend(): UseTwinBackendReturn {
             mode: data.mode,
             active_port: data.active_port,
             connected: data.connected,
+            calibrated: false,
             available_ports: prev?.available_ports ?? [],
           }));
           setHardwareMessage(data.message || null);
@@ -147,6 +166,39 @@ export function useTwinBackend(): UseTwinBackendReturn {
     },
     []
   );
+
+  const calibrateEmptyTable = useCallback(async () => {
+    setIsCalibratingHardware(true);
+    setHardwareFallbackUsed(false);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/hardware/calibrate`, {
+        method: 'POST',
+      });
+      if (!res.ok) {
+        throw new Error(
+          await extractErrorDetail(res, `HTTP ${res.status} running empty-table calibration`)
+        );
+      }
+      const data = (await res.json()) as HardwareCalibrationResponse;
+      if (mountedRef.current) {
+        setHardwareStatus((prev) =>
+          prev ? { ...prev, calibrated: data.calibrated } : prev
+        );
+        setHardwareMessage(data.message);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setHardwareMessage(
+          err instanceof Error ? err.message : 'Phase 0 empty-table calibration failed'
+        );
+        setHardwareFallbackUsed(true);
+      }
+    } finally {
+      if (mountedRef.current) {
+        setIsCalibratingHardware(false);
+      }
+    }
+  }, []);
 
   // Initial REST bootstrap: health, profiles, latest twin, hardware ports
   useEffect(() => {
@@ -316,7 +368,7 @@ export function useTwinBackend(): UseTwinBackendReturn {
           }),
         });
         if (!res.ok) {
-          throw new Error(`HTTP ${res.status} running scan`);
+          throw new Error(await extractErrorDetail(res, `HTTP ${res.status} running scan`));
         }
         const data = (await res.json()) as DigitalTwinResult;
         if (mountedRef.current) {
@@ -365,6 +417,7 @@ export function useTwinBackend(): UseTwinBackendReturn {
     hardwareMessage,
     hardwareFallbackUsed,
     isSwitchingHardware,
+    isCalibratingHardware,
     wsStatus,
     isLoading,
     isScanning,
@@ -373,6 +426,7 @@ export function useTwinBackend(): UseTwinBackendReturn {
     refreshLatest,
     refreshPorts,
     switchHardwareMode,
+    calibrateEmptyTable,
     getExportUrl,
   };
 }

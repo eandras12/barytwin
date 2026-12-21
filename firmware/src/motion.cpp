@@ -38,6 +38,22 @@ constexpr float kHomeEpsilon = 1e-4f;
 
 }  // namespace
 
+uint32_t compute_z_homing_half_period_us(int32_t step_index) noexcept {
+    if (step_index <= 0) {
+        return kHomingZStartHalfPeriodUs;
+    }
+    if (step_index >= kHomingZRampSteps) {
+        return kHomingZRunHalfPeriodUs;
+    }
+    // Smooth linear-in-rate ramp from start_sps (833 sps) to run_sps (4000 sps)
+    const float start_sps = 500000.0f / static_cast<float>(kHomingZStartHalfPeriodUs);
+    const float run_sps = 500000.0f / static_cast<float>(kHomingZRunHalfPeriodUs);
+    const float frac = static_cast<float>(step_index) / static_cast<float>(kHomingZRampSteps);
+    const float rate_sps = start_sps + frac * (run_sps - start_sps);
+    const uint32_t half_us = static_cast<uint32_t>(std::lround(500000.0f / rate_sps));
+    return std::clamp(half_us, kHomingZRunHalfPeriodUs, kHomingZStartHalfPeriodUs);
+}
+
 TrapezoidProfile plan_trapezoid_profile(int32_t steps,
                                         float max_speed_sps,
                                         float accel_sps2) noexcept {
@@ -146,6 +162,10 @@ void MotionController::execute_profile(uint8_t step_pin,
         delayMicroseconds(half_us);
         digitalWrite(step_pin, kLevelLow);
         delayMicroseconds(half_us);
+        // Feed ESP32 Task Watchdog Timer periodically during multi-second moves
+        if ((i & 0xFF) == 0xFF) {
+            yield();
+        }
     }
 #else
     (void)step_pin;
@@ -161,15 +181,18 @@ contract::StatusCode MotionController::home_all() noexcept {
     enable_steppers();
 
 #ifdef ARDUINO
-    // Drive tilt axis toward tilt home endstop (active-low).
+    // Drive tilt axis toward tilt home endstop (active-low) at safe cold-start rate (18.75 deg/s).
     digitalWrite(Pinout::kStepperTiltDir, kLevelLow);
     int32_t tilt_steps = 0;
-    while (digitalRead(Pinout::kEndstopTiltHome) != kLevelLow && tilt_steps < kMaxHomingSteps) {
+    while (digitalRead(Pinout::kEndstopTiltHome) != kLevelLow && tilt_steps < kMaxTiltHomingSteps) {
         digitalWrite(Pinout::kStepperTiltStep, kLevelHigh);
-        delayMicroseconds(300);
+        delayMicroseconds(kHomingTiltHalfPeriodUs);
         digitalWrite(Pinout::kStepperTiltStep, kLevelLow);
-        delayMicroseconds(300);
+        delayMicroseconds(kHomingTiltHalfPeriodUs);
         ++tilt_steps;
+        if ((tilt_steps & 0xFF) == 0) {
+            yield();
+        }
     }
     if (digitalRead(Pinout::kEndstopTiltHome) != kLevelLow) {
         disable_steppers();
@@ -177,15 +200,19 @@ contract::StatusCode MotionController::home_all() noexcept {
         return StatusCode::ENDSTOP_TRIGGERED;
     }
 
-    // Drive Z-rail carriage toward Z home endstop (active-low).
+    // Drive Z-rail carriage toward Z home endstop (active-low) with cold-start ramp (2.08 -> 10.0 mm/s).
     digitalWrite(Pinout::kStepperZDir, kLevelLow);
     int32_t z_steps = 0;
-    while (digitalRead(Pinout::kEndstopZHome) != kLevelLow && z_steps < kMaxHomingSteps) {
+    while (digitalRead(Pinout::kEndstopZHome) != kLevelLow && z_steps < kMaxZHomingSteps) {
+        const uint32_t half_us = compute_z_homing_half_period_us(z_steps);
         digitalWrite(Pinout::kStepperZStep, kLevelHigh);
-        delayMicroseconds(250);
+        delayMicroseconds(half_us);
         digitalWrite(Pinout::kStepperZStep, kLevelLow);
-        delayMicroseconds(250);
+        delayMicroseconds(half_us);
         ++z_steps;
+        if ((z_steps & 0xFF) == 0) {
+            yield();
+        }
     }
     if (digitalRead(Pinout::kEndstopZHome) != kLevelLow) {
         disable_steppers();
@@ -194,6 +221,9 @@ contract::StatusCode MotionController::home_all() noexcept {
     }
 #endif
 
+    tilt_steps_ = 0;
+    rotate_steps_ = 0;
+    z_steps_ = 0;
     tilt_deg_ = 0.0f;
     rotation_deg_ = 0.0f;
     z_mm_ = 0.0f;
@@ -219,16 +249,17 @@ contract::StatusCode MotionController::move_tilt_deg(float target_deg,
     }
 
     const float clamped_speed = (std::isfinite(speed_deg_per_s) && speed_deg_per_s > 0.0f)
-                                    ? speed_deg_per_s
+                                    ? std::min(speed_deg_per_s, kMaxTiltSpeedDegPerS)
                                     : kDefaultTiltSpeedDegPerS;
-    const float delta_deg = target_deg - tilt_deg_;
-    const auto delta_steps = static_cast<int32_t>(std::lround(delta_deg * kStepsPerDegTilt));
+    const auto target_steps = static_cast<int32_t>(std::lround(target_deg * kStepsPerDegTilt));
+    const int32_t delta_steps = target_steps - tilt_steps_;
     const float max_sps = clamped_speed * kStepsPerDegTilt;
     const TrapezoidProfile profile = plan_trapezoid_profile(delta_steps, max_sps, kDefaultAccelSps2);
 
     execute_profile(Pinout::kStepperTiltStep, Pinout::kStepperTiltDir, profile);
 
-    tilt_deg_ = target_deg;
+    tilt_steps_ += delta_steps;
+    tilt_deg_ = static_cast<float>(tilt_steps_) / kStepsPerDegTilt;
     endstop_tilt_home_ = std::fabs(tilt_deg_) < kHomeEpsilon;
     return StatusCode::OK;
 }
@@ -248,16 +279,17 @@ contract::StatusCode MotionController::move_rotate_deg(float target_deg,
     }
 
     const float clamped_speed = (std::isfinite(speed_deg_per_s) && speed_deg_per_s > 0.0f)
-                                    ? speed_deg_per_s
+                                    ? std::min(speed_deg_per_s, kMaxRotateSpeedDegPerS)
                                     : kDefaultRotateSpeedDegPerS;
-    const float delta_deg = target_deg - rotation_deg_;
-    const auto delta_steps = static_cast<int32_t>(std::lround(delta_deg * kStepsPerDegRotate));
+    const auto target_steps = static_cast<int32_t>(std::lround(target_deg * kStepsPerDegRotate));
+    const int32_t delta_steps = target_steps - rotate_steps_;
     const float max_sps = clamped_speed * kStepsPerDegRotate;
     const TrapezoidProfile profile = plan_trapezoid_profile(delta_steps, max_sps, kDefaultAccelSps2);
 
     execute_profile(Pinout::kStepperRotateStep, Pinout::kStepperRotateDir, profile);
 
-    rotation_deg_ = target_deg;
+    rotate_steps_ += delta_steps;
+    rotation_deg_ = static_cast<float>(rotate_steps_) / kStepsPerDegRotate;
     return StatusCode::OK;
 }
 
@@ -276,18 +308,35 @@ contract::StatusCode MotionController::move_z_mm(float target_mm,
     }
 
     const float clamped_speed = (std::isfinite(speed_mm_per_s) && speed_mm_per_s > 0.0f)
-                                    ? speed_mm_per_s
+                                    ? std::min(speed_mm_per_s, kMaxZSpeedMmPerS)
                                     : kDefaultZSpeedMmPerS;
-    const float delta_mm = target_mm - z_mm_;
-    const auto delta_steps = static_cast<int32_t>(std::lround(delta_mm * kStepsPerMmZ));
+    const auto target_steps = static_cast<int32_t>(std::lround(target_mm * kStepsPerMmZ));
+    const int32_t delta_steps = target_steps - z_steps_;
     const float max_sps = clamped_speed * kStepsPerMmZ;
     const TrapezoidProfile profile = plan_trapezoid_profile(delta_steps, max_sps, kDefaultAccelSps2);
 
     execute_profile(Pinout::kStepperZStep, Pinout::kStepperZDir, profile);
 
-    z_mm_ = target_mm;
+    z_steps_ += delta_steps;
+    z_mm_ = static_cast<float>(z_steps_) / kStepsPerMmZ;
     endstop_z_home_ = std::fabs(z_mm_) < kHomeEpsilon;
     return StatusCode::OK;
+}
+
+bool MotionController::read_endstop_tilt_home() const noexcept {
+#ifdef ARDUINO
+    return digitalRead(contract::Pinout::kEndstopTiltHome) == kLevelLow;
+#else
+    return endstop_tilt_home_;
+#endif
+}
+
+bool MotionController::read_endstop_z_home() const noexcept {
+#ifdef ARDUINO
+    return digitalRead(contract::Pinout::kEndstopZHome) == kLevelLow;
+#else
+    return endstop_z_home_;
+#endif
 }
 
 void MotionController::emergency_stop() noexcept {

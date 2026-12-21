@@ -1,4 +1,4 @@
-// TwinForge 3D — Native C++20 Host Unit Tests for ESP32-S3 Firmware (Spiral 4)
+// BaryTwin — Native C++20 Host Unit Tests for ESP32-S3 Firmware (Spiral 4)
 // Compile & run:
 //   clang++ -std=c++20 -Wall -Wextra -Werror -DTWINFORGE_HOST_TEST -Ifirmware/include \
 //     firmware/src/motion.cpp firmware/src/sensors.cpp firmware/src/main.cpp \
@@ -287,24 +287,25 @@ void test_firmware_controller_rpc_and_ndjson() {
     expect_true(fw.sensors().led_brightness() == 220 && fw.sensors().led_cross_pol(),
                 "RPC SET_LED updates SensorHub LED state");
 
-    // 4. MOVE_TILT
+    // 4. MOVE_TILT (20 deg -> exact quantized step position 533 / 26.666667 = 19.9875 deg, <= 0.5 step)
     req.seq_id = 4;
     req.cmd = CommandType::MOVE_TILT;
     req.target_deg = 20.0f;
     req.speed_deg_per_s = 10.0f;
     resp = fw.dispatch_rpc(req);
     expect_true(resp.status == StatusCode::OK, "RPC MOVE_TILT 20 deg -> OK");
-    expect_near(resp.sensors.tilt_deg, 20.0f, 1e-4f, "RPC MOVE_TILT updates snapshot tilt_deg");
+    expect_near(resp.sensors.tilt_deg, 20.0f, 0.02f,
+                "RPC MOVE_TILT updates snapshot tilt_deg within 0.5 microstep");
 
-    // 5. MOVE_ROTATE
+    // 5. MOVE_ROTATE (120 deg -> exact quantized step position 1067 / 8.888889 = 120.0375 deg, <= 0.5 step)
     req.seq_id = 5;
     req.cmd = CommandType::MOVE_ROTATE;
     req.target_deg = 120.0f;
     req.speed_deg_per_s = 30.0f;
     resp = fw.dispatch_rpc(req);
     expect_true(resp.status == StatusCode::OK, "RPC MOVE_ROTATE 120 deg -> OK");
-    expect_near(resp.sensors.rotation_deg, 120.0f, 1e-4f,
-                "RPC MOVE_ROTATE updates snapshot rotation_deg");
+    expect_near(resp.sensors.rotation_deg, 120.0f, 0.06f,
+                "RPC MOVE_ROTATE updates snapshot rotation_deg within 0.5 microstep");
 
     // 6. MOVE_Z
     req.seq_id = 6;
@@ -325,8 +326,8 @@ void test_firmware_controller_rpc_and_ndjson() {
     expect_true(ndjson.find("\"seq\":7") != std::string::npos, "NDJSON contains seq:7");
     expect_true(ndjson.find("\"status\":\"OK\"") != std::string::npos, "NDJSON contains status:OK");
     expect_true(ndjson.find("\"state\":\"IDLE\"") != std::string::npos, "NDJSON contains state:IDLE");
-    expect_true(ndjson.find("\"tilt_deg\":20.000") != std::string::npos,
-                "NDJSON contains tilt_deg:20.000");
+    expect_true(ndjson.find("\"tilt_deg\":19.988") != std::string::npos,
+                "NDJSON contains quantized tilt_deg:19.988");
     expect_true(ndjson.find("\"load_cells_g\":[") != std::string::npos,
                 "NDJSON contains load_cells_g");
     expect_true(ndjson.find("\"mag_uT\":[") != std::string::npos, "NDJSON contains mag_uT");
@@ -364,6 +365,123 @@ void test_firmware_controller_rpc_and_ndjson() {
                 "parse_request_ndjson brightness & cross_pol match");
     expect_true(!parse_request_ndjson("{\"seq\":44,\"cmd\":\"UNKNOWN_CMD\"}", parsed),
                 "parse_request_ndjson rejects unknown command");
+
+    // 10. Hardening regression tests (Bug #1, #2, #3, #4, #5)
+    // Exact Python SerialHardwareBridge wire format for SET_LED (led_brightness / led_cross_pol)
+    const std::string led_wire =
+        handle_ndjson_line(fw, "{\"seq\":45,\"cmd\":\"SET_LED\",\"led_brightness\":220,\"led_cross_pol\":true}");
+    expect_true(led_wire.find("\"seq\":45") != std::string::npos,
+                "handle_ndjson_line preserves seq=45 on SET_LED");
+    expect_true(led_wire.find("\"status\":\"OK\"") != std::string::npos,
+                "handle_ndjson_line accepts Python SerialHardwareBridge SET_LED wire keys");
+    expect_true(fw.sensors().led_brightness() == 220 && fw.sensors().led_cross_pol(),
+                "SET_LED led_brightness=220 and led_cross_pol=true applied");
+
+    // Invalid command via handle_ndjson_line returns StatusCode::INVALID_COMMAND and preserves seq
+    const std::string bad_wire = handle_ndjson_line(fw, "{\"seq\":46,\"cmd\":\"BOGUS\"}");
+    expect_true(bad_wire.find("\"seq\":46") != std::string::npos,
+                "handle_ndjson_line preserves seq=46 on invalid command");
+    expect_true(bad_wire.find("\"status\":\"INVALID_COMMAND\"") != std::string::npos,
+                "handle_ndjson_line returns INVALID_COMMAND (not INVALID_CMD)");
+
+    // SET_LED out-of-range brightness (300 / -5) returns OUT_OF_RANGE matching serial_bridge.py
+    const std::string led_oob_hi =
+        handle_ndjson_line(fw, "{\"seq\":47,\"cmd\":\"SET_LED\",\"led_brightness\":300,\"led_cross_pol\":true}");
+    expect_true(led_oob_hi.find("\"status\":\"OUT_OF_RANGE\"") != std::string::npos,
+                "SET_LED brightness=300 returns OUT_OF_RANGE");
+    const std::string led_oob_lo =
+        handle_ndjson_line(fw, "{\"seq\":48,\"cmd\":\"SET_LED\",\"led_brightness\":-5,\"led_cross_pol\":true}");
+    expect_true(led_oob_lo.find("\"status\":\"OUT_OF_RANGE\"") != std::string::npos,
+                "SET_LED brightness=-5 returns OUT_OF_RANGE");
+
+    // WS2812B GRB pixel encoder sanity
+    const auto grb_cp = encode_ws2812b_grb(200, true);
+    const auto grb_warm = encode_ws2812b_grb(200, false);
+    expect_true(grb_cp[0] == 200 && grb_cp[1] == 200 && grb_cp[2] == 200,
+                "WS2812B cross-pol neutral white GRB == (200,200,200)");
+    expect_true(grb_warm[2] < grb_cp[2], "WS2812B warm preview reduces blue channel");
+
+    // LSM6DSO init register constants match datasheet (SparkFun default 0x6B, alt 0x6A, CTRL1_XL=0x10 -> 0x40)
+    expect_true(kLsm6dsoI2cAddrSparkFun == 0x6B && kLsm6dsoI2cAddrAlt == 0x6A,
+                "LSM6DSO I2C addresses include SparkFun Qwiic 0x6B and alt 0x6A");
+    expect_true(fw.sensors().lsm6dso_i2c_addr() == 0x6B,
+                "SensorHub defaults to SparkFun Qwiic LSM6DSO address 0x6B");
+    expect_true(kLsm6dsoRegCtrl1Xl == 0x10 && kLsm6dsoCtrl1Xl104Hz2g == 0x40,
+                "LSM6DSO CTRL1_XL wake-up register constants valid");
+    expect_true(kLsm6dsoRegCtrl3C == 0x12 && kLsm6dsoCtrl3CBduIfInc == 0x44,
+                "LSM6DSO CTRL3_C BDU+IF_INC constants valid");
+    expect_true(kLedRingPixelCount == 32, "WS2812B pixel buffer covers 16/24-LED rings and 30-LED strip");
+    expect_near(kStepsPerDegRotate, 3200.0f / 360.0f, 1e-4f, "1:1 direct-drive turntable steps/deg");
+    expect_near(kStepsPerDegTilt, 3200.0f * 3.0f / 360.0f, 1e-4f, "3:1 GT2 20T:60T tilt steps/deg");
+
+    // MotionController speed ceiling clamp (prevents stepper stall on excessive speed)
+    MotionController mc_cap{};
+    mc_cap.init_gpio();
+    expect_true(mc_cap.home_all() == StatusCode::OK, "mc_cap home_all OK");
+    expect_true(mc_cap.move_tilt_deg(10.0f, 9999.0f) == StatusCode::OK, "excessive tilt speed clamped safely");
+    expect_true(mc_cap.last_profile().peak_rate_sps <= kMaxTiltSpeedDegPerS * kStepsPerDegTilt + 1.0f,
+                "tilt peak_rate_sps respects kMaxTiltSpeedDegPerS cap");
+
+    // 11. Pass #5 & #7 regression tests: cold-start homing rates, ramped Z-homing time, zero step drift, live endstop API, IMU unpacking
+    const float tilt_home_deg_s = (500000.0f / static_cast<float>(kHomingTiltHalfPeriodUs)) / kStepsPerDegTilt;
+    const float z_home_start_mm_s = (500000.0f / static_cast<float>(kHomingZStartHalfPeriodUs)) / kStepsPerMmZ;
+    const float z_home_run_mm_s = (500000.0f / static_cast<float>(kHomingZRunHalfPeriodUs)) / kStepsPerMmZ;
+    expect_true(tilt_home_deg_s <= kMaxTiltSpeedDegPerS && tilt_home_deg_s >= 5.0f,
+                "cold-start tilt homing speed is safe (<= kMaxTiltSpeedDegPerS)");
+    expect_true(z_home_start_mm_s <= 3.0f && z_home_start_mm_s >= 1.0f,
+                "cold-start Z homing initial speed is gentle (1..3 mm/s)");
+    expect_true(z_home_run_mm_s <= kMaxZSpeedMmPerS && z_home_run_mm_s >= 8.0f,
+                "ramped Z homing cruise speed clears 180mm within HOME timeout");
+    expect_true(compute_z_homing_half_period_us(0) == kHomingZStartHalfPeriodUs,
+                "Z homing ramp starts at kHomingZStartHalfPeriodUs");
+    expect_true(compute_z_homing_half_period_us(kHomingZRampSteps) == kHomingZRunHalfPeriodUs,
+                "Z homing ramp reaches kHomingZRunHalfPeriodUs");
+    // Total time for full 180 mm (72000 steps) Z-homing must stay comfortably below 35s backend timeout
+    double total_z_home_s = 0.0;
+    for (int32_t st = 0; st < 72000; ++st) {
+        total_z_home_s += 2.0 * static_cast<double>(compute_z_homing_half_period_us(st)) * 1e-6;
+    }
+    expect_true(total_z_home_s < 20.0, "full 180 mm ramped Z-homing completes in < 20 s");
+    expect_true(kMaxTiltHomingSteps == 2000 && kMaxZHomingSteps == 80000,
+                "per-axis homing step ceilings prevent multi-minute belt grinding");
+
+    // Zero cumulative step rounding drift across 72 x 5 deg incremental rotations (exact 3200 steps!)
+    MotionController mc_drift{};
+    mc_drift.init_gpio();
+    expect_true(mc_drift.home_all() == StatusCode::OK, "mc_drift home_all OK");
+    for (int k = 1; k <= 72; ++k) {
+        expect_true(mc_drift.move_rotate_deg(static_cast<float>(k * 5)) == StatusCode::OK,
+                    "incremental 5 deg rotate OK");
+    }
+    expect_true(mc_drift.total_steps_executed() == 3200,
+                "72 x 5 deg incremental rotations execute EXACTLY 3200 steps (zero drift!)");
+    expect_near(mc_drift.rotation_deg(), 360.0f, 1e-4f,
+                "72 x 5 deg incremental rotations land at exact 360.0 deg");
+
+    // MOVE_Z speed_mm_per_s parsing and clamping + huge seq_id safe clamping
+    RpcRequest z_speed_req{};
+    expect_true(
+        parse_request_ndjson("{\"seq\":99999999999,\"cmd\":\"MOVE_Z\",\"target_mm\":50.0,\"speed_mm_per_s\":12.5}", z_speed_req),
+        "parse_request_ndjson parses MOVE_Z with speed_mm_per_s and huge seq");
+    expect_true(z_speed_req.seq_id == UINT32_MAX, "huge seq_id clamps cleanly to UINT32_MAX");
+    expect_near(z_speed_req.speed_mm_per_s, 12.5f, 1e-4f, "parse_request_ndjson extracts speed_mm_per_s");
+
+    expect_true(!mc_cap.read_endstop_tilt_home() && mc_cap.read_endstop_z_home(),
+                "read_endstop_* reflects tilt=10deg (false) and z=0mm (true)");
+
+    // LSM6DSO little-endian +1g on Z: 16393 = 0x4009 -> {0,0, 0,0, 0x09, 0x40}
+    const uint8_t lsm_1g[6] = {0x00, 0x00, 0x00, 0x00, 0x09, 0x40};
+    const auto a_lsm = unpack_lsm6dso_accel_mps2(lsm_1g);
+    expect_near(a_lsm[2], kGravityMps2, 0.02f, "unpack_lsm6dso_accel_mps2 decodes +1g Z (little-endian)");
+    // MPU6050 big-endian +1g on Z: 16384 = 0x4000 -> {0,0, 0,0, 0x40, 0x00}
+    const uint8_t mpu_1g[6] = {0x00, 0x00, 0x00, 0x00, 0x40, 0x00};
+    const auto a_mpu = unpack_mpu6050_accel_mps2(mpu_1g);
+    expect_near(a_mpu[2], kGravityMps2, 0.01f, "unpack_mpu6050_accel_mps2 decodes +1g Z (big-endian)");
+    // MPU6050 30 deg tilt check: ax = +0.5g (8192 = 0x2000), az = +0.866g (14189 = 0x376D)
+    const uint8_t mpu_30[6] = {0x20, 0x00, 0x00, 0x00, 0x37, 0x6D};
+    const auto a_mpu30 = unpack_mpu6050_accel_mps2(mpu_30);
+    expect_near(accel_to_tilt_deg(a_mpu30[0], a_mpu30[1], a_mpu30[2]), 30.0f, 0.1f,
+                "MPU6050 unpacked accel yields exact 30.0 deg tilt");
 }
 
 }  // namespace
@@ -374,7 +492,7 @@ int main() {
     test_sensor_hub();
     test_firmware_controller_rpc_and_ndjson();
 
-    std::cout << "TwinForge ESP32-S3 Firmware Host Tests: "
+    std::cout << "BaryTwin ESP32-S3 Firmware Host Tests: "
               << (g_tests_run - g_tests_failed) << "/" << g_tests_run << " passed";
     if (g_tests_failed > 0) {
         std::cout << " (" << g_tests_failed << " FAILED)\n";

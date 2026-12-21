@@ -1,8 +1,8 @@
-# TwinForge 3D – Master Engineering Specification (V1.6 Bulletproof)
+# BaryTwin – Master Engineering Specification (V1.6 Bulletproof)
 
 ## 1. Projekt Célja
-A **TwinForge 3D** egy ~28 000 – 35 000 Ft-os, 3D-nyomtatott asztali **Real2Sim Fizikai Digitális Iker Szkenner** és AI szoftverrendszer.
-Egy 3–15 cm-es, 30–1500 g-os fizikai tárgyról 3–5 perc alatt automatikusan létrehoz egy **fizikailag hiteles, exportálható Digitális Ikert** (`.urdf`, `.mjcf`, `.glb`, opcionális V2 `.ply` 3DGS), amely tartalmazza:
+A **BaryTwin** egy ~58 000 Ft-os (budget csomagban ~39–44 000 Ft-os), 3D-nyomtatott + lézervágott asztali **Real2Sim Fizikai Digitális Iker Szkenner** és AI szoftverrendszer.
+Egy 3–15 cm-es, 50–1500 g-os fizikai tárgyról 3–5 perc alatt automatikusan létrehoz egy **fizikailag hiteles, exportálható Digitális Ikert** (`.urdf`, `.mjcf`, `.glb`, opcionális V2 `.ply` 3DGS), amely tartalmazza:
 - **macOS-natív vízzáró 3D Mesh rekonstrukciót** (Apple Object Capture CLI / vagy Python Visual Hull + Poisson fallback) + közvetlen **CoACD Convex Decomposition** fizikai ütközőhálót. *(A CUDA-s 3DGS törölve; a Metal/WebGPU 3DGS — pl. `OpenSplat`/`Brush` — csak opcionális V2 vizuális modul.)*
 - Valódi tömeget ($M$) és **3D tömegközéppontot ($x_{cm}, y_{cm}, z_{cm}$)** két független módszerrel kereszt-validálva (3× mérőcella billentéssel + Flip-and-Stitch).
 - **Statikus ($\mu_s$) és dinamikus ($\mu_k$) súrlódási együtthatót** cserélhető felületi betéteken (pl. akril, szilikon robotujj-betét, szövet).
@@ -28,7 +28,7 @@ Egy 3–15 cm-es, 30–1500 g-os fizikai tárgyról 3–5 perc alatt automatikus
 | **1 kg mérőcella + HX711** (24-bit ADC) | 3 db | 120°-ban elhelyezve az asztal alatt: tömeg + 3D súlypont |
 | **LSM6DSO** (vagy MPU6050) I2C 6-axis IMU | 1 db | Asztal valódi dőlésszögének ($\theta$, 0–40°) mérése |
 | **MMC5983MA** 18-bit I2C magnetométer | 1 db | Hengeres 3D mágneses anomália-pásztázás (fix függőleges Z-sínen) |
-| **NEMA17 + TMC2209** (csendes driver) | 2 szett | Asztal 360° forgatás (oda-vissza, csúszógyűrű nélkül) + 0–40° csigahajtásos billentés |
+| **NEMA17 + TMC2209** (csendes driver) | 2 szett | Asztal 360° 1:1 direkt forgatás (oda-vissza, csúszógyűrű nélkül) + 0–40° **3:1 GT2 szíjhajtásos** billentés (`20T:60T`, `GT2-200mm`) |
 | **NEMA17/28BYJ-48 + TMC2209 + T8 menetes orsó** | 1 szett | Z-tengelyes lineáris sín a magnetométer függőleges pásztázásához |
 | **Végálláskapcsoló (Endstop)** | 2 db | Billentés Home ($0^\circ$) és Z-sín Home ($z=0$) |
 | **WS2812B LED gyűrű + lineáris polarizációs fólia** | 1 szett | Árnyékmentes, kereszt-polarizált (Cross-Pol) megvilágítás |
@@ -52,7 +52,7 @@ Egy 3–15 cm-es, 30–1500 g-os fizikai tárgyról 3–5 perc alatt automatikus
 ## 4. Monorepo Szoftveres Architektúra (V1.6)
 
 ```text
-twinforge-3d/
+barytwin/
 ├── SPEC.md                       # Master Engineering Specification (V1.6)
 ├── AGENTS.md                     # Kötelező AI működési szabályzat
 ├── AGENT_PROTOCOL.md             # Stage A–D és Obsidian Vault protokoll

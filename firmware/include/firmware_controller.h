@@ -44,6 +44,10 @@ private:
 // matching backend/hardware/serial_bridge.py.
 [[nodiscard]] std::string format_response_ndjson(const contract::RpcResponse& resp);
 
+// End-to-end NDJSON line handler shared by Arduino loop() and host unit tests.
+[[nodiscard]] std::string handle_ndjson_line(FirmwareController& controller,
+                                             std::string_view line);
+
 }  // namespace twinforge::firmware
 
 #endif  // TWINFORGE_FIRMWARE_CONTROLLER_H

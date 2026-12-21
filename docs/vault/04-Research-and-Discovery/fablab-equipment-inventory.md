@@ -9,13 +9,13 @@ tags: [twinforge, fablab, manufacturing, 3d-printing, laser-cutting]
 
 Vissza: [[00-MOC-Project-Hub]] | Hardver & Szenzorok: [[hardware-and-sensor-notes]]
 
-Az alábbi géppark áll rendelkezésre a **TwinForge 3D** fizikai prototípusának legyártásához (a 2026-12-20-án feltöltött FabLab tájékoztató alapján):
+Az alábbi géppark áll rendelkezésre a **BaryTwin** fizikai prototípusának legyártásához (a 2026-12-20-án feltöltött FabLab tájékoztató alapján):
 
 ---
 
 ## 1. 3D Nyomtatók
 
-| Gép | Technológia | Nyomtatási térfogat (X×Y×Z) | Extruder / Felbontás | Támogatott anyagok | Slicer & Input fájlok | TwinForge 3D szerep |
+| Gép | Technológia | Nyomtatási térfogat (X×Y×Z) | Extruder / Felbontás | Támogatott anyagok | Slicer & Input fájlok | BaryTwin szerep |
 | :--- | :---: | :---: | :---: | :--- | :--- | :--- |
 | **Craftbot FLOW IDEX** | FDM / FFF | **425 × 250 × 250 mm** | 2 extruder (IDEX), **0.4 mm** fúvóka, 1.75 mm szál | PLA, PETG/CPE, ASA, ABS, CARBON, **PVA**, HIPS | **CraftWare** (`obj`, `stl`, `3mf`) | Fő szerkezeti elemek egyben (`base_frame`, `tilt_cradle`, `loadcell_spider`, `turntable_platter`), PVA oldható támasz bonyolult zsebekhez |
 | **Craftbot FLOW XL** | FDM / FFF | **300 × 200 × 500 mm** | 1 extruder, **0.4 mm** fúvóka, 1.75 mm szál | PLA, PETG/CPE, ASA, ABS, CARBON, PVA, HIPS | **CraftWare** (`obj`, `stl`, `3mf`) | Magas alkatrészek egyben nyomtatása toldás nélkül (**Z-sín torony**, telefontartó állvány) |
@@ -25,7 +25,7 @@ Az alábbi géppark áll rendelkezésre a **TwinForge 3D** fizikai prototípusá
 
 ## 2. Lézervágók
 
-| Gép | Lézer teljesítmény | Munkaasztal mérete | Ajánlott anyagok | Input fájlformátum | TwinForge 3D szerep |
+| Gép | Lézer teljesítmény | Munkaasztal mérete | Ajánlott anyagok | Input fájlformátum | BaryTwin szerep |
 | :--- | :---: | :---: | :--- | :---: | :--- |
 | **Rainbow RBL4060** | CO2 **80W** | **580 × 400 mm** | 3–5 mm rétegelt lemez, akril, sörkartont stb. | **`svg`, `dxf` (R14)** | **Cserélhető 3 mm-es akril csúszólapok (`Ø150 mm`)**, alaplap-merevítés, precíz furatminták |
 | **Makeblock Laserbox** | CO2 **40W** | **500 × 300 mm** | 3 mm rétegelt lemez | **`svg`** | Gyors prototípus-sablonok, burkolatpanelek |
@@ -34,10 +34,10 @@ Az alábbi géppark áll rendelkezésre a **TwinForge 3D** fizikai prototípusá
 
 ## 3. Digitális Varró-, Hímző- és Interlock Gépek
 
-| Gép | Főbb jellemzők | TwinForge 3D szerep |
+| Gép | Főbb jellemzők | BaryTwin szerep |
 | :--- | :--- | :--- |
 | **Brother BQ25** | 25 varróprogram, egyenes/cikk-cakk, 4-lépéses gomblyuk, stretch, **overlock**, gumizó, rejtett öltés | Cserélhető **szövet csúszólap-betét** szegése, kábelköteg-hüvely |
-| **Brother M280D** | 125 hímzésminta, 181 öltésminta, színes érintőkijelző, USB, automata tűbefűző & szálvágó | Egyedi TwinForge 3D szövet-betét / porvédő hímzése |
+| **Brother M280D** | 125 hímzésminta, 181 öltésminta, színes érintőkijelző, USB, automata tűbefűző & szálvágó | Egyedi BaryTwin szövet-betét / porvédő hímzése |
 
 ---
 
@@ -55,5 +55,5 @@ Az alábbi géppark áll rendelkezésre a **TwinForge 3D** fizikai prototípusá
 ## 5. Mobilis FabLab (Széchenyi István Egyetem) Szabályzat & Választott Gyártási Stratégia
 - **KÖTELEZŐ KORLÁT:** **3D nyomtatás esetén max. 8 óra alatt elkészülő tárgyak** nyomtatását vállalják (hosszabb projektek több részletben).
 - **Hibrid Megoldás (100% 8 órán belül!):**
-  - **Rainbow RBL4060 CO2 80W lézervágó (~5 perc):** `01a_base_deck_laser_r12.dxf` (`330×236×5 mm` rétegelt lemez alaplap) + `05_slip_insert_laser_r12.dxf` (`Ø150×3 mm` akril csúszólapok).
-  - **Craftbot FLOW IDEX / XL (5 db 3.8–6.5 órás kör, összesen ~650 g = 1 tekercs PETG!):** Minden egyes 3D-nyomtatott alkatrész `1.2 – 5.5 óra` között van (`01b_trunnion_post` ×2, `01c_tilt_motor_bracket`, `01d_electronics_tray`, `02_tilt_cradle`, `03_loadcell_spider`, `04_turntable_platter`, `06a_z_base_block`, `06c_z_top_cap`, `06b_mag_carriage`, `07_led_ring_and_phone_mount`).
+  - **Rainbow RBL4060 CO2 80W lézervágó (~5 perc):** `01a_base_deck_laser_r12.dxf` (`330×300×5 mm` rétegelt lemez alaplap) + `05_slip_insert_laser_r12.dxf` (`Ø150×3 mm` akril csúszólapok).
+  - **Craftbot FLOW IDEX / XL (5 db 3.8–6.5 órás kör, összesen ~680 g = 1 tekercs PETG, 0% támaszanyag!):** Minden egyes 3D-nyomtatott alkatrész `1.8 – 5.5 óra` között van (`01b_trunnion_post` ×2, `01c_tilt_motor_bracket`, `01d_electronics_tray`, `02_tilt_cradle`, `03_loadcell_spider`, `04_turntable_platter`, `06a_z_base_block`, `06c_z_top_cap`, `06b_mag_carriage`, `07_led_ring_and_phone_mount`).

@@ -1,4 +1,4 @@
-"""Deterministic seeded mock hardware for TwinForge 3D Vertical Slice 1.
+"""Deterministic seeded mock hardware for BaryTwin (V1.6).
 
 Simulates:
 - Two physical calibration profiles:
@@ -447,7 +447,7 @@ def rotation_z(phi_rad: float) -> np.ndarray:
 
 
 class MockHardware:
-    """Seeded deterministic hardware simulator for TwinForge 3D."""
+    """Seeded deterministic hardware simulator for BaryTwin."""
 
     def __init__(self, profile_id: ProfileId, seed: int = 42) -> None:
         self.profile = get_profile(profile_id)

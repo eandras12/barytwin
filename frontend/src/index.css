@@ -6,37 +6,38 @@
   html,
   body,
   #root {
-    min-height: 100%;
+    height: 100%;
     overflow-x: hidden;
   }
 
   body {
-    background-color: #070a0f;
-    color: #e2e8f0;
+    background-color: #0b0c0e;
+    color: #e4e4e7;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
   }
 }
 
-/* Custom sleek scrollbars for engineering telemetry panels */
+/* Precision instrument scrollbars */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0d121b;
+  background: #0b0c0e;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #263248;
-  border-radius: 3px;
+  background: #272b35;
+  border-radius: 1px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #384a69;
+  background: #3f4656;
 }
 
-/* Custom range slider for incline angle */
+/* Precision range slider for incline angle */
 input[type='range'].twin-slider {
   -webkit-appearance: none;
   appearance: none;
@@ -45,20 +46,23 @@ input[type='range'].twin-slider {
 }
 
 input[type='range'].twin-slider::-webkit-slider-runnable-track {
-  height: 6px;
-  border-radius: 9999px;
-  background: #1a2333;
-  border: 1px solid #263248;
+  height: 3px;
+  border-radius: 1px;
+  background: #1d2129;
+  border: 1px solid #272b35;
 }
 
 input[type='range'].twin-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 9999px;
-  background: #22d3ee;
-  border: 2px solid #070a0f;
-  margin-top: -6px;
-  box-shadow: 0 0 10px rgba(34, 211, 238, 0.55);
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: #e4e4e7;
+  border: 1px solid #0b0c0e;
+  margin-top: -5px;
+}
+
+input[type='range'].twin-slider::-webkit-slider-thumb:hover {
+  background: #ffffff;
 }

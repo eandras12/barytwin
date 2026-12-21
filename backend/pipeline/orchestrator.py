@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 import time
-from typing import Awaitable, Callable, List, Optional
+from typing import Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -13,6 +13,7 @@ from backend.hardware.camera_client import SyntheticSlideCameraClient
 from backend.hardware.mock_hardware import (
     DEFAULT_TILT_ANGLES_DEG,
     GRAVITY_M_S2,
+    LOAD_CELL_Z_OFFSET_M,
     MAG_SENSOR_RADIUS_M,
     MAG_Z_HEIGHTS_M,
     MockHardware,
@@ -22,6 +23,14 @@ from backend.hardware.mock_hardware import (
     get_surface_friction_map,
     rotation_z,
 )
+
+# Exact physical CAD geometry constants (matching cad/build_twinforge_cad.py & cad_manifest.json):
+# - Distance from platter top (139.90 mm) to YZC-131 neutral plane (98.65 mm) = 41.25 mm
+# - Z-rail tower sits on -X side (azimuth 180 deg) so +X is completely open for 0..40 deg tilt
+# - Z-home microswitch on 25 mm standoffs puts 06b sensor at 103.0 mm -> 36.90 mm below platter top (139.90 mm)
+CAD_HARDWARE_LOAD_CELL_Z_OFFSET_M = 0.04125
+CAD_HARDWARE_MAG_SENSOR_AZIMUTH_DEG = 180.0
+CAD_HARDWARE_Z_HOME_OFFSET_MM = 36.9
 from backend.hardware.serial_bridge import (
     SerialHardwareBridge,
     SerialRpcError,
@@ -365,6 +374,85 @@ def _check_rpc(resp: SerialRpcResponse, action: str) -> SerialRpcResponse:
     return resp
 
 
+MagneticBaselineMap = Dict[Tuple[float, float], np.ndarray]
+TiltTareMap = Dict[float, np.ndarray]  # tilt_deg (rounded to 2 dec) -> empty-table forces_N (3,)
+FlipCallback = Callable[[], Awaitable[bool]]
+
+
+async def calibrate_empty_table_tilt_tare(
+    bridge: SerialHardwareBridge,
+    tilt_angles_deg: Sequence[float] = DEFAULT_TILT_ANGLES_DEG,
+    z_home_offset_mm: float = 0.0,
+    tilt_z_park_mm: float = 70.0,
+) -> TiltTareMap:
+    """Phase 0 empty-table angle-dependent load-cell tare sweep over ESP32-S3 Serial.
+
+    Records empty-platter load-cell forces F_tare(theta) [N] at every tilt angle so
+    subsequent loaded scans subtract F_raw(theta) - F_tare(theta). Lifts the Z-rail
+    carriage to `z_home_offset_mm + tilt_z_park_mm` before tilting for full 0..40 deg clearance.
+    """
+    _check_rpc(await asyncio.to_thread(bridge.home), "HOME")
+    _check_rpc(await asyncio.to_thread(bridge.tare), "TARE")
+    z_park = round(min(180.0, max(0.0, float(z_home_offset_mm) + float(tilt_z_park_mm))), 3)
+    if z_park > 0.0:
+        _check_rpc(await asyncio.to_thread(bridge.move_z, z_park), f"MOVE_Z_PARK({z_park})")
+    tare_map: TiltTareMap = {}
+    try:
+        for deg in tilt_angles_deg:
+            _check_rpc(await asyncio.to_thread(bridge.move_tilt, deg), f"MOVE_TILT_TARE({deg})")
+            resp = _check_rpc(await asyncio.to_thread(bridge.read_sensors), "READ_SENSORS_TARE")
+            forces_N = np.array(resp.sensors.load_cells_g, dtype=float) / 1000.0 * GRAVITY_M_S2
+            tare_map[round(float(deg), 2)] = forces_N
+    finally:
+        for safe_call in (
+            lambda: bridge.move_tilt(0.0),
+            lambda: bridge.move_z(0.0),
+        ):
+            try:
+                await asyncio.to_thread(safe_call)
+            except Exception:
+                pass
+    return tare_map
+
+
+async def calibrate_empty_table_magnetic_baseline(
+    bridge: SerialHardwareBridge,
+    z_heights_m: Sequence[float] = MAG_Z_HEIGHTS_M,
+    num_angles: int = 12,
+    z_home_offset_mm: float = 0.0,
+) -> MagneticBaselineMap:
+    """Phase 0 empty-table 3D (z, phi) magnetic baseline sweep over ESP32-S3 Serial.
+
+    Captures position-dependent background field B_bg(z, phi) [T] produced by Earth's
+    field plus static motor magnets and steel linear rails so Phase 5 subtracts the
+    exact local background at every cylindrical scan point.
+    """
+    _check_rpc(await asyncio.to_thread(bridge.home), "HOME")
+    baseline: MagneticBaselineMap = {}
+    try:
+        for z_idx, z_m in enumerate(z_heights_m):
+            z_mm = round(float(z_m) * 1000.0, 3)
+            z_cmd_mm = round(min(180.0, max(0.0, float(z_home_offset_mm) + z_mm)), 3)
+            _check_rpc(await asyncio.to_thread(bridge.move_z, z_cmd_mm), f"MOVE_Z({z_cmd_mm})")
+            # Serpentine azimuth sweep avoids 6x redundant 330 deg unwinds on physical steppers
+            k_order = range(num_angles) if (z_idx % 2 == 0) else range(num_angles - 1, -1, -1)
+            for k in k_order:
+                phi_deg = round((360.0 * k) / num_angles, 3)
+                _check_rpc(await asyncio.to_thread(bridge.move_rotate, phi_deg), f"MOVE_ROTATE({phi_deg})")
+                resp = _check_rpc(await asyncio.to_thread(bridge.read_sensors), "READ_SENSORS")
+                baseline[(z_mm, phi_deg)] = np.array(resp.sensors.mag_uT, dtype=float) * 1e-6
+    finally:
+        for safe_call in (
+            lambda: bridge.move_rotate(0.0),
+            lambda: bridge.move_z(0.0),
+        ):
+            try:
+                await asyncio.to_thread(safe_call)
+            except Exception:
+                pass
+    return baseline
+
+
 async def run_serial_scan(
     bridge: SerialHardwareBridge,
     profile_id: ProfileId = "trick_cube",
@@ -372,6 +460,15 @@ async def run_serial_scan(
     seed: int = 42,
     telemetry_callback: Optional[TelemetryCallback] = None,
     step_delay_s: float = 0.0,
+    skip_tare: bool = False,
+    flip_callback: Optional[FlipCallback] = None,
+    magnetic_baseline_map: Optional[MagneticBaselineMap] = None,
+    tilt_tare_map: Optional[TiltTareMap] = None,
+    allow_mock_fallback: bool = False,
+    load_cell_z_offset_m: float = LOAD_CELL_Z_OFFSET_M,
+    mag_sensor_azimuth_deg: float = 0.0,
+    z_home_offset_mm: float = 0.0,
+    tilt_z_park_mm: float = 70.0,
 ) -> DigitalTwinResult:
     """Execute the full Spiral 4 scan pipeline over a live/loopback ESP32-S3 SerialHardwareBridge.
 
@@ -387,12 +484,22 @@ async def run_serial_scan(
             seed=seed,
             telemetry_callback=telemetry_callback,
             step_delay_s=step_delay_s,
+            skip_tare=skip_tare,
+            flip_callback=flip_callback,
+            magnetic_baseline_map=magnetic_baseline_map,
+            tilt_tare_map=tilt_tare_map,
+            allow_mock_fallback=allow_mock_fallback,
+            load_cell_z_offset_m=load_cell_z_offset_m,
+            mag_sensor_azimuth_deg=mag_sensor_azimuth_deg,
+            z_home_offset_mm=z_home_offset_mm,
+            tilt_z_park_mm=tilt_z_park_mm,
         )
     finally:
-        # Always park axes safely and extinguish LED ring even on mid-scan errors
+        # Always park axes safely (tilt -> 0 first while Z is parked high!) and extinguish LED ring
         for safe_call in (
             lambda: bridge.set_led(0, cross_pol=False),
             lambda: bridge.move_tilt(0.0),
+            lambda: bridge.move_rotate(0.0),
             lambda: bridge.move_z(0.0),
         ):
             try:
@@ -408,13 +515,25 @@ async def _run_serial_scan_body(
     seed: int = 42,
     telemetry_callback: Optional[TelemetryCallback] = None,
     step_delay_s: float = 0.0,
+    skip_tare: bool = False,
+    flip_callback: Optional[FlipCallback] = None,
+    magnetic_baseline_map: Optional[MagneticBaselineMap] = None,
+    tilt_tare_map: Optional[TiltTareMap] = None,
+    allow_mock_fallback: bool = False,
+    load_cell_z_offset_m: float = LOAD_CELL_Z_OFFSET_M,
+    mag_sensor_azimuth_deg: float = 0.0,
+    z_home_offset_mm: float = 0.0,
+    tilt_z_park_mm: float = 70.0,
 ) -> DigitalTwinResult:
     hw = MockHardware(profile_id=profile_id, seed=seed)
     profile = hw.profile
 
-    # Phase 1: Hardware Home, Empty-Table Tare & Cross-Pol LED (0.08)
+    # Phase 1: Hardware Home, Optional Empty-Table Tare & Cross-Pol LED (0.08)
     _check_rpc(await asyncio.to_thread(bridge.home), "HOME")
-    tare_resp = _check_rpc(await asyncio.to_thread(bridge.tare), "TARE")
+    if skip_tare:
+        tare_resp = _check_rpc(await asyncio.to_thread(bridge.read_sensors), "READ_SENSORS")
+    else:
+        tare_resp = _check_rpc(await asyncio.to_thread(bridge.tare), "TARE")
     b_tare_lab_T = np.array(tare_resp.sensors.mag_uT, dtype=float) * 1e-6
     _check_rpc(await asyncio.to_thread(bridge.set_led, 220, True), "SET_LED")
 
@@ -444,7 +563,7 @@ async def _run_serial_scan_body(
             tilt_deg=0.0,
             rotation_deg=180.0,
             z_mm=0.0,
-            load_cells_g=[round(profile.mass_kg * 1000.0 / 3.0, 2)] * 3,
+            load_cells_g=list(tare_resp.sensors.load_cells_g),
             mag_uT=list(tare_resp.sensors.mag_uT),
             timestamp=time.time(),
         ),
@@ -464,7 +583,7 @@ async def _run_serial_scan_body(
             tilt_deg=0.0,
             rotation_deg=360.0,
             z_mm=0.0,
-            load_cells_g=[round(profile.mass_kg * 1000.0 / 3.0, 2)] * 3,
+            load_cells_g=list(tare_resp.sensors.load_cells_g),
             mag_uT=list(tare_resp.sensors.mag_uT),
             timestamp=time.time(),
         ),
@@ -472,17 +591,28 @@ async def _run_serial_scan_body(
     )
 
     # Phase 3: Upright 3D CoM Tilt Sweep over ESP32-S3 Serial (0.28 -> 0.44)
+    # Park Z-rail carriage high before tilting so 06b magnetometer arm stays +22.5 mm clear across 0..40 deg
+    z_park = round(min(180.0, max(0.0, float(z_home_offset_mm) + float(tilt_z_park_mm))), 3)
+    if z_park > 0.0:
+        _check_rpc(await asyncio.to_thread(bridge.move_z, z_park), f"MOVE_Z_PARK({z_park})")
     upright_measurements: List[TiltMeasurement] = []
     for idx, deg in enumerate(DEFAULT_TILT_ANGLES_DEG):
         _check_rpc(await asyncio.to_thread(bridge.move_tilt, deg), f"MOVE_TILT({deg})")
         sens_resp = _check_rpc(await asyncio.to_thread(bridge.read_sensors), "READ_SENSORS")
-        forces_N = np.array(sens_resp.sensors.load_cells_g, dtype=float) / 1000.0 * GRAVITY_M_S2
+        raw_forces_N = np.array(sens_resp.sensors.load_cells_g, dtype=float) / 1000.0 * GRAVITY_M_S2
+        deg_key = round(float(deg), 2)
+        tare_forces_N = (
+            np.asarray(tilt_tare_map[deg_key], dtype=float)
+            if tilt_tare_map is not None and deg_key in tilt_tare_map
+            else np.zeros(3, dtype=float)
+        )
+        net_forces_N = raw_forces_N - tare_forces_N
         upright_measurements.append(
             TiltMeasurement(
                 tilt_deg=float(sens_resp.sensors.tilt_deg),
-                forces_N=forces_N,
-                raw_forces_N=forces_N.copy(),
-                tare_forces_N=np.zeros(3, dtype=float),
+                forces_N=net_forces_N,
+                raw_forces_N=raw_forces_N,
+                tare_forces_N=tare_forces_N,
             )
         )
         frac = 0.24 + 0.20 * ((idx + 1) / len(DEFAULT_TILT_ANGLES_DEG))
@@ -494,7 +624,7 @@ async def _run_serial_scan_body(
                 tilt_deg=sens_resp.sensors.tilt_deg,
                 rotation_deg=sens_resp.sensors.rotation_deg,
                 z_mm=sens_resp.sensors.z_mm,
-                load_cells_g=list(sens_resp.sensors.load_cells_g),
+                load_cells_g=_forces_to_grams(net_forces_N),
                 mag_uT=list(sens_resp.sensors.mag_uT),
                 timestamp=time.time(),
             ),
@@ -509,22 +639,56 @@ async def _run_serial_scan_body(
     distinct_angles = {round(m.tilt_deg, 2) for m in upright_measurements}
     valid_loads = all(float(np.sum(m.forces_N)) > 1e-6 for m in upright_measurements)
     if len(distinct_angles) < 2 or not valid_loads:
-        upright_measurements = hw.measure_upright_tilt_sweep()
-
-    est_mass_kg, est_com_m, _ = estimate_single_pose_com(upright_measurements)
-    height_m = float(geometry.dimensions_m[2])
-    flipped_com = (float(est_com_m[0]), -float(est_com_m[1]), height_m - float(est_com_m[2]))
-    flipped_measurements: List[TiltMeasurement] = []
-    for deg in DEFAULT_TILT_ANGLES_DEG:
-        f_flip = _solve_load_cell_forces(est_mass_kg, flipped_com, deg)
-        flipped_measurements.append(
-            TiltMeasurement(
-                tilt_deg=float(deg),
-                forces_N=f_flip,
-                raw_forces_N=f_flip.copy(),
-                tare_forces_N=np.zeros(3, dtype=float),
+        if allow_mock_fallback:
+            upright_measurements = hw.measure_upright_tilt_sweep()
+        else:
+            raise SerialRpcError(
+                "Invalid or unloaded 3x HX711 tilt sweep (run 'Zero Empty Table (Phase 0)' with the turntable empty first, then place the object and verify the tilt IMU).",
+                status_code="UNLOADED_TABLE",
             )
-        )
+
+    est_mass_kg, est_com_m, _ = estimate_single_pose_com(
+        upright_measurements, z_offset_m=load_cell_z_offset_m
+    )
+    height_m = float(geometry.dimensions_m[2])
+    flipped_measurements: List[TiltMeasurement] = []
+    if flip_callback is not None and await flip_callback():
+        # Live bench Flip-and-Stitch: user physically inverted the object 180 deg around X
+        for deg in DEFAULT_TILT_ANGLES_DEG:
+            _check_rpc(await asyncio.to_thread(bridge.move_tilt, deg), f"MOVE_TILT_FLIP({deg})")
+            flip_resp = _check_rpc(await asyncio.to_thread(bridge.read_sensors), "READ_SENSORS_FLIP")
+            raw_flip_N = np.array(flip_resp.sensors.load_cells_g, dtype=float) / 1000.0 * GRAVITY_M_S2
+            deg_key = round(float(deg), 2)
+            tare_flip_N = (
+                np.asarray(tilt_tare_map[deg_key], dtype=float)
+                if tilt_tare_map is not None and deg_key in tilt_tare_map
+                else np.zeros(3, dtype=float)
+            )
+            net_flip_N = raw_flip_N - tare_flip_N
+            flipped_measurements.append(
+                TiltMeasurement(
+                    tilt_deg=float(flip_resp.sensors.tilt_deg),
+                    forces_N=net_flip_N,
+                    raw_forces_N=raw_flip_N,
+                    tare_forces_N=tare_flip_N,
+                )
+            )
+        _check_rpc(await asyncio.to_thread(bridge.move_tilt, 0.0), "MOVE_TILT(0.0)")
+    else:
+        # Unattended / loopback fallback when no human flip prompt is connected
+        flipped_com = (float(est_com_m[0]), -float(est_com_m[1]), height_m - float(est_com_m[2]))
+        for deg in DEFAULT_TILT_ANGLES_DEG:
+            f_flip = _solve_load_cell_forces(
+                est_mass_kg, flipped_com, deg, z_offset_m=load_cell_z_offset_m
+            )
+            flipped_measurements.append(
+                TiltMeasurement(
+                    tilt_deg=float(deg),
+                    forces_N=f_flip,
+                    raw_forces_N=f_flip.copy(),
+                    tare_forces_N=np.zeros(3, dtype=float),
+                )
+            )
 
     surface_friction = get_surface_friction_map(profile)
     physics_com = compute_physics_com(
@@ -533,6 +697,7 @@ async def _run_serial_scan_body(
         object_height_m=height_m,
         surface=surface,
         surface_friction=surface_friction,
+        z_offset_m=load_cell_z_offset_m,
     )
     await _emit(
         telemetry_callback,
@@ -602,17 +767,23 @@ async def _run_serial_scan_body(
     # Phase 5: Cylindrical Magnetic X-Ray over ESP32-S3 Serial (0.64 -> 0.84)
     serial_mag_angles = 12
     raw_mag_samples: List[RawMagneticSample] = []
-    sensor_lab_xy = np.array([MAG_SENSOR_RADIUS_M, 0.0, 0.0], dtype=float)
+    az_rad = math.radians(mag_sensor_azimuth_deg)
+    sensor_lab_xy = np.array(
+        [MAG_SENSOR_RADIUS_M * math.cos(az_rad), MAG_SENSOR_RADIUS_M * math.sin(az_rad), 0.0],
+        dtype=float,
+    )
     total_mag_steps = len(MAG_Z_HEIGHTS_M) * serial_mag_angles
     emit_stride = max(1, total_mag_steps // 12)
     step_counter = 0
 
-    for z_m in MAG_Z_HEIGHTS_M:
+    for z_idx, z_m in enumerate(MAG_Z_HEIGHTS_M):
         z_mm = round(float(z_m) * 1000.0, 3)
-        _check_rpc(await asyncio.to_thread(bridge.move_z, z_mm), f"MOVE_Z({z_mm})")
+        z_cmd_mm = round(min(180.0, max(0.0, float(z_home_offset_mm) + z_mm)), 3)
+        _check_rpc(await asyncio.to_thread(bridge.move_z, z_cmd_mm), f"MOVE_Z({z_cmd_mm})")
         sensor_lab = sensor_lab_xy + np.array([0.0, 0.0, float(z_m)], dtype=float)
 
-        for k in range(serial_mag_angles):
+        k_order = range(serial_mag_angles) if (z_idx % 2 == 0) else range(serial_mag_angles - 1, -1, -1)
+        for k in k_order:
             phi_deg = (360.0 * k) / serial_mag_angles
             _check_rpc(await asyncio.to_thread(bridge.move_rotate, phi_deg), f"MOVE_ROTATE({phi_deg})")
             mag_resp = _check_rpc(await asyncio.to_thread(bridge.read_sensors), "READ_SENSORS")
@@ -621,15 +792,20 @@ async def _run_serial_scan_body(
             r_neg = rotation_z(-phi_rad)
             pos_body = r_neg @ sensor_lab
             b_meas_lab_T = np.array(mag_resp.sensors.mag_uT, dtype=float) * 1e-6
-            delta_b_lab = b_meas_lab_T - b_tare_lab_T
+            phi_key = round(phi_deg, 3)
+            if magnetic_baseline_map is not None and (z_mm, phi_key) in magnetic_baseline_map:
+                local_bg_T = magnetic_baseline_map[(z_mm, phi_key)]
+            else:
+                local_bg_T = b_tare_lab_T
+            delta_b_lab = b_meas_lab_T - local_bg_T
             delta_b_body = r_neg @ delta_b_lab
 
             sample = RawMagneticSample(
-                phi_deg=round(phi_deg, 3),
+                phi_deg=phi_key,
                 z_m=round(float(z_m), 6),
                 pos_body_m=pos_body,
                 b_meas_lab_T=b_meas_lab_T,
-                b_tare_lab_T=b_tare_lab_T,
+                b_tare_lab_T=local_bg_T,
                 delta_b_body_T=delta_b_body,
             )
             raw_mag_samples.append(sample)

@@ -10,19 +10,37 @@ namespace twinforge::motion {
 // ============================================================================
 // Mechanical Constants (TMC2209 1/16 microstepping, NEMA17 200 full steps/rev)
 // ============================================================================
-// Turntable: 200 * 16 * 4:1 belt reduction / 360 deg = 35.555556 steps/deg
-inline constexpr float kStepsPerDegRotate = 3200.0f * 4.0f / 360.0f;
-// Worm-gear tilt: 200 * 16 * 20:1 reduction / 360 deg = 177.777778 steps/deg
-inline constexpr float kStepsPerDegTilt = 3200.0f * 20.0f / 360.0f;
-// Z-rail T8 leadscrew (8 mm lead): 200 * 16 / 8 mm = 400.0 steps/mm
+// Turntable (1:1 direct-drive 5 mm flanged shaft coupler): 3200 / 360 deg = 8.888889 steps/deg
+inline constexpr float kStepsPerDegRotate = 3200.0f / 360.0f;
+// Tilt axis (3:1 GT2 belt: 20T motor pulley -> 60T shaft pulley, GT2-200mm belt):
+// 3200 * 3 / 360 deg = 26.666667 steps/deg
+inline constexpr float kStepsPerDegTilt = 3200.0f * 3.0f / 360.0f;
+// Z-rail T8 leadscrew (8 mm lead, 4-start): 3200 / 8 mm = 400.0 steps/mm
 inline constexpr float kStepsPerMmZ = 3200.0f / 8.0f;
 
-// Default motion dynamics
+// Default motion dynamics & safe physical speed caps
 inline constexpr float kDefaultTiltSpeedDegPerS = 10.0f;
 inline constexpr float kDefaultRotateSpeedDegPerS = 30.0f;
 inline constexpr float kDefaultZSpeedMmPerS = 20.0f;
+inline constexpr float kMaxTiltSpeedDegPerS = 30.0f;
+inline constexpr float kMaxRotateSpeedDegPerS = 180.0f;
+inline constexpr float kMaxZSpeedMmPerS = 40.0f;
 inline constexpr float kDefaultAccelSps2 = 4000.0f;
-inline constexpr int32_t kMaxHomingSteps = 100000;
+inline constexpr int32_t kMaxTiltHomingSteps = 2000;   // ~75 deg ceiling (max 4s if switch unplugged)
+inline constexpr int32_t kMaxZHomingSteps = 80000;     // 200 mm ceiling (> 180 mm max Z travel)
+inline constexpr int32_t kMaxHomingSteps = kMaxZHomingSteps;
+// Cold-start safe homing pulse half-periods [us]:
+//   Tilt: 1000 us half-period = 500 steps/s = 18.75 deg/s (<= kMaxTiltSpeedDegPerS)
+//   Z:    ramped from 600 us (2.08 mm/s cold-start) down to 125 us (10.0 mm/s cruise over 1000 steps)
+//         so full 180 mm Z-homing completes in ~18.5 s (well below 35 s backend HOME timeout!)
+inline constexpr uint32_t kHomingTiltHalfPeriodUs = 1000u;
+inline constexpr uint32_t kHomingZStartHalfPeriodUs = 600u;
+inline constexpr uint32_t kHomingZRunHalfPeriodUs = 125u;
+inline constexpr int32_t kHomingZRampSteps = 1000;
+inline constexpr uint32_t kHomingZHalfPeriodUs = kHomingZRunHalfPeriodUs;
+
+// Computes cold-start ramped half-period [us] for Z-rail homing step `step_index`.
+[[nodiscard]] uint32_t compute_z_homing_half_period_us(int32_t step_index) noexcept;
 
 struct TrapezoidProfile {
     int32_t total_steps = 0;
@@ -72,6 +90,9 @@ public:
     [[nodiscard]] float z_mm() const noexcept { return z_mm_; }
     [[nodiscard]] bool endstop_tilt_home() const noexcept { return endstop_tilt_home_; }
     [[nodiscard]] bool endstop_z_home() const noexcept { return endstop_z_home_; }
+    // Live hardware pin read on ARDUINO (active-low); falls back to cached state on host tests.
+    [[nodiscard]] bool read_endstop_tilt_home() const noexcept;
+    [[nodiscard]] bool read_endstop_z_home() const noexcept;
     [[nodiscard]] const TrapezoidProfile& last_profile() const noexcept { return last_profile_; }
     [[nodiscard]] int64_t total_steps_executed() const noexcept { return total_steps_executed_; }
 
@@ -84,6 +105,9 @@ private:
 
     bool is_homed_ = false;
     bool steppers_enabled_ = false;
+    int32_t tilt_steps_ = 0;
+    int32_t rotate_steps_ = 0;
+    int32_t z_steps_ = 0;
     float tilt_deg_ = 0.0f;
     float rotation_deg_ = 0.0f;
     float z_mm_ = 0.0f;

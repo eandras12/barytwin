@@ -1,5 +1,5 @@
 ---
-title: "TwinForge 3D — Architektúra Áttekintés & ADR-001 (V1.6)"
+title: "BaryTwin — Architektúra Áttekintés & ADR-001 (V1.6)"
 status: active
 last_updated: 2026-12-19
 tags: [twinforge, architecture, adr, v1.6]

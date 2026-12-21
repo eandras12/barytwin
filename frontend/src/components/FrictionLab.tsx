@@ -272,7 +272,7 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
 
       // Build Three.js scene
       const activeScene = new THREE.Scene();
-      activeScene.background = new THREE.Color('#090e17');
+      activeScene.background = new THREE.Color('#0d0f13');
       scene = activeScene;
 
       const w = container.clientWidth || 500;
@@ -286,7 +286,7 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
       renderer.setSize(w, h);
       container.appendChild(renderer.domElement);
 
-      activeScene.add(new THREE.HemisphereLight('#c7d9ff', '#162033', 0.95));
+      activeScene.add(new THREE.HemisphereLight('#d4d8e0', '#181b22', 0.95));
       const key = new THREE.DirectionalLight('#ffffff', 1.3);
       key.position.set(0.25, 0.5, 0.4);
       activeScene.add(key);
@@ -294,12 +294,12 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
       // Pivot base stand
       const pivotMesh = new THREE.Mesh(
         new THREE.CylinderGeometry(0.014, 0.02, 0.03, 24),
-        new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.5, roughness: 0.4 })
+        new THREE.MeshStandardMaterial({ color: '#272b35', metalness: 0.45, roughness: 0.45 })
       );
       pivotMesh.position.set(0, -0.024, 0);
       activeScene.add(pivotMesh);
 
-      const floorGrid = new THREE.GridHelper(0.6, 16, '#1e293b', '#121927');
+      const floorGrid = new THREE.GridHelper(0.6, 16, '#272b35', '#181b22');
       floorGrid.position.y = -0.04;
       activeScene.add(floorGrid);
 
@@ -530,18 +530,21 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
     resetPhysicsPose(tiltDeg);
   };
 
-  // Build SVG polyline path for displacement-vs-time chart
-  const chartPath = useMemo(() => {
-    if (history.length < 2) return '';
-    const maxT = Math.max(2.0, history[history.length - 1].t);
+  // Build SVG polyline path and Y-axis scale for displacement-vs-time chart
+  const { chartPath, liveMaxD } = useMemo(() => {
     const maxD = Math.max(150, ...history.map((h) => h.displacementMm));
-    return history
+    if (history.length < 2) {
+      return { chartPath: '', liveMaxD: maxD };
+    }
+    const maxT = Math.max(2.0, history[history.length - 1].t);
+    const path = history
       .map((pt, idx) => {
         const x = 32 + (pt.t / maxT) * 260;
         const y = 94 - (pt.displacementMm / maxD) * 76;
         return `${idx === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
       })
       .join(' ');
+    return { chartPath: path, liveMaxD: maxD };
   }, [history]);
 
   const criticalPct = Math.min(100, (criticalAngleDeg / 40) * 100);
@@ -593,63 +596,62 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
   }, [twin?.sim2real]);
 
   return (
-    <section className="flex flex-col gap-3 rounded-xl border border-surface-700/80 bg-surface-900/90 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <section className="flex min-h-full flex-col divide-y divide-surface-700 bg-[#0d0f13]">
+      {/* Friction Lab Toolbar */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-surface-900/95 px-3 py-1.5">
         <div className="flex items-center gap-2">
-          <Gauge className="h-4 w-4 text-cyan-400" />
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-100">
-            Friction Lab — 0°–40° Rapier.js Incline Simulator
+          <Gauge className="h-3.5 w-3.5 stroke-[1.75] text-zinc-400" />
+          <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-200">
+            Friction Lab — 0°–40° Rapier.js Incline
           </h2>
         </div>
-        <div className="flex items-center gap-2 font-mono text-[11px]">
+        <div className="flex items-center gap-3 font-mono text-[10px] tabular-nums">
           <span
-            className={`rounded-full px-2 py-0.5 font-semibold ${
-              slipping
-                ? 'bg-rose-500/20 text-rose-300'
-                : 'bg-emerald-500/15 text-emerald-300'
+            className={`inline-flex items-center gap-1.5 font-medium ${
+              slipping ? 'text-rose-300' : 'text-emerald-400'
             }`}
           >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                slipping ? 'bg-rose-400' : 'bg-emerald-400'
+              }`}
+            />
             {slipping ? 'SLIPPING (μk ACTIVE)' : 'STATIC GRIP (μs)'}
           </span>
-          <span className="rounded bg-surface-850 px-2 py-0.5 text-slate-300">
+          <span className="h-3 w-px bg-surface-700" />
+          <span className="text-zinc-500">
             {rapierReady ? 'RAPIER WASM READY' : rapierError ? 'WASM ERROR' : 'LOADING WASM...'}
           </span>
         </div>
       </div>
 
       {rapierError && (
-        <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2 text-xs text-rose-200">
+        <div className="border-l-2 border-rose-400 bg-rose-500/10 px-3 py-2 font-mono text-xs text-rose-200">
           {rapierError}
         </div>
       )}
 
-      {/* Main Split: 3D Rapier Canvas + Controls & Telemetry Chart */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      {/* Upper Split: 3D Rapier Canvas + Controls & Live Telemetry Chart */}
+      <div className="grid grid-cols-1 divide-y divide-surface-700 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
         {/* Live 3D Incline Canvas */}
-        <div className="relative h-[240px] overflow-hidden rounded-lg border border-surface-700/80 bg-[#090e17] sm:h-[260px] lg:col-span-7">
+        <div className="relative h-[260px] overflow-hidden bg-[#0d0f13] lg:col-span-7 lg:h-[330px]">
           <div ref={canvasHostRef} className="h-full w-full" />
-          <div className="pointer-events-none absolute left-2.5 top-2.5 flex gap-2 font-mono text-[10px]">
-            <span className="rounded bg-surface-950/85 px-2 py-0.5 text-cyan-300">
-              θ = {tiltDeg.toFixed(1)}°
-            </span>
-            <span className="rounded bg-surface-950/85 px-2 py-0.5 text-amber-300">
-              θ_crit = {criticalAngleDeg.toFixed(1)}°
-            </span>
-            <span className="rounded bg-surface-950/85 px-2 py-0.5 text-slate-300">
-              Δs = {displacementMm.toFixed(1)} mm
-            </span>
+          <div className="pointer-events-none absolute left-3 top-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10px] tabular-nums">
+            <span className="text-zinc-200">θ = {tiltDeg.toFixed(1)}°</span>
+            <span className="text-amber-300">θ_crit = {criticalAngleDeg.toFixed(1)}°</span>
+            <span className="text-zinc-400">Δs = {displacementMm.toFixed(1)} mm</span>
           </div>
           {exceedsCeiling && (
-            <div className="pointer-events-none absolute bottom-2.5 left-2.5 rounded border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] text-amber-200">
+            <div className="pointer-events-none absolute bottom-2.5 left-3 font-mono text-[10px] tabular-nums text-amber-300">
               arctan(μs) = {criticalAngleDeg.toFixed(1)}° &gt; 40° hardware ceiling
             </div>
           )}
         </div>
 
-        {/* Right Controls & SVG Chart */}
-        <div className="flex flex-col justify-between gap-3 lg:col-span-5">
+        {/* Right Controls & Live Displacement Plot */}
+        <div className="flex flex-col divide-y divide-surface-700 bg-surface-900/50 lg:col-span-5">
           {/* Surface Selector */}
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-3 divide-x divide-surface-700">
             {(['acrylic', 'fabric', 'silicone'] as SurfaceType[]).map((s) => {
               const active = selectedSurface === s;
               const f = twin?.physics_com.surface_friction?.[s] ?? FALLBACK_FRICTION[s];
@@ -662,15 +664,22 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
                     setIsAutoRamping(false);
                     onSelectSurface(s);
                   }}
-                  className={`rounded-lg border px-2 py-1.5 text-left transition ${
+                  className={`px-2.5 py-2 text-left transition-colors ${
                     active
-                      ? 'border-cyan-400/70 bg-cyan-500/15 text-cyan-200'
-                      : 'border-surface-700 bg-surface-850 text-slate-400 hover:border-slate-500 hover:text-slate-200'
+                      ? 'bg-surface-800 text-zinc-100'
+                      : 'bg-surface-950/40 text-zinc-500 hover:bg-surface-850 hover:text-zinc-300'
                   }`}
                 >
-                  <div className="text-xs font-semibold">{SURFACE_COLORS[s].label}</div>
-                  <div className="font-mono text-[10px] opacity-80">
-                    μs {f.mu_s.toFixed(2)} / μk {f.mu_k.toFixed(2)}
+                  <div className="flex items-center justify-between gap-1 text-[11px] font-medium">
+                    <span>{SURFACE_COLORS[s].label}</span>
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        active ? 'bg-sky-400' : 'bg-zinc-700'
+                      }`}
+                    />
+                  </div>
+                  <div className="mt-0.5 font-mono text-[10px] tabular-nums text-zinc-400">
+                    {f.mu_s.toFixed(2)} / {f.mu_k.toFixed(2)}
                   </div>
                 </button>
               );
@@ -678,12 +687,12 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
           </div>
 
           {/* Tilt Slider with Critical Angle Tick */}
-          <div className="space-y-1.5 rounded-lg border border-surface-700/70 bg-surface-850/70 p-2.5">
-            <div className="flex items-center justify-between font-mono text-[11px]">
-              <label htmlFor="tilt-slider" className="text-slate-300">
-                INCLINE ANGLE (0° – 40°)
+          <div className="space-y-1.5 px-3 py-2.5">
+            <div className="flex items-center justify-between font-mono text-[10px] tabular-nums">
+              <label htmlFor="tilt-slider" className="uppercase tracking-wider text-zinc-500">
+                Incline Angle (0° – 40°)
               </label>
-              <span className="font-semibold text-cyan-300">{tiltDeg.toFixed(1)}°</span>
+              <span className="font-semibold text-zinc-100">{tiltDeg.toFixed(1)}°</span>
             </div>
             <div className="relative pt-1">
               <input
@@ -696,14 +705,13 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
                 onChange={(e) => handleSliderChange(parseFloat(e.target.value))}
                 className="twin-slider w-full"
               />
-              {/* Critical angle marker on slider track */}
               <div
                 className="pointer-events-none absolute top-0 h-5 w-0.5 bg-amber-400"
                 style={{ left: `${criticalPct}%` }}
                 title={`Critical slip angle: ${criticalAngleDeg.toFixed(1)}°`}
               />
             </div>
-            <div className="flex justify-between font-mono text-[10px] text-slate-400">
+            <div className="flex justify-between font-mono text-[10px] tabular-nums text-zinc-500">
               <span>0°</span>
               <span className="text-amber-300">
                 θ_c = arctan({friction.mu_s.toFixed(2)}) = {criticalAngleDeg.toFixed(1)}°
@@ -713,12 +721,12 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
           </div>
 
           {/* Transport Controls */}
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-3 divide-x divide-surface-700">
             <button
               type="button"
               onClick={handleTogglePlay}
               disabled={!rapierReady}
-              className="flex items-center justify-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-40"
+              className="flex items-center justify-center gap-1.5 bg-zinc-100 px-3 py-2 font-mono text-[11px] font-semibold uppercase text-zinc-950 transition-colors hover:bg-white disabled:opacity-40"
             >
               {isRunning && !isAutoRamping ? (
                 <>
@@ -734,44 +742,47 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
               type="button"
               onClick={handleAutoRamp}
               disabled={!rapierReady}
-              className="flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/60 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-40"
+              className={`flex items-center justify-center gap-1.5 px-3 py-2 font-mono text-[11px] font-medium uppercase transition-colors disabled:opacity-40 ${
+                isAutoRamping
+                  ? 'bg-amber-500/15 text-amber-200'
+                  : 'bg-surface-900 text-zinc-200 hover:bg-surface-800'
+              }`}
             >
-              <TrendingUp className="h-3.5 w-3.5" /> 0→40°
+              <TrendingUp className="h-3.5 w-3.5 text-amber-400" /> 0→40°
             </button>
             <button
               type="button"
               onClick={handleReset}
               disabled={!rapierReady}
-              className="flex items-center justify-center gap-1.5 rounded-lg border border-surface-700 bg-surface-850 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-slate-500 disabled:opacity-40"
+              className="flex items-center justify-center gap-1.5 bg-surface-900 px-3 py-2 font-mono text-[11px] font-medium uppercase text-zinc-300 transition-colors hover:bg-surface-800 hover:text-zinc-100 disabled:opacity-40"
             >
               <RotateCcw className="h-3.5 w-3.5" /> Reset
             </button>
           </div>
 
           {/* SVG Displacement vs Time Telemetry Chart */}
-          <div className="rounded-lg border border-surface-700/70 bg-surface-950/80 p-2">
-            <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-slate-400">
+          <div className="flex-1 bg-[#0d0f13] px-3 py-2">
+            <div className="mb-1 flex items-center justify-between font-mono text-[10px] tabular-nums text-zinc-500">
               <span>SLIDE DISPLACEMENT (mm) vs TIME (s)</span>
-              <span className="text-slate-300">t = {simTimeS.toFixed(2)}s</span>
+              <span className="text-zinc-300">t = {simTimeS.toFixed(2)}s</span>
             </div>
-            <svg viewBox="0 0 300 105" className="h-20 w-full overflow-visible">
-              {/* Grid lines */}
-              <line x1="32" y1="18" x2="292" y2="18" stroke="#1e293b" strokeDasharray="2 3" />
-              <line x1="32" y1="56" x2="292" y2="56" stroke="#1e293b" strokeDasharray="2 3" />
-              <line x1="32" y1="94" x2="292" y2="94" stroke="#334155" />
-              <line x1="32" y1="14" x2="32" y2="94" stroke="#334155" />
-              <text x="2" y="21" fill="#64748b" fontSize="8" fontFamily="monospace">
-                max
+            <svg viewBox="0 0 300 105" className="h-24 w-full overflow-visible">
+              <line x1="32" y1="18" x2="292" y2="18" stroke="#222630" strokeDasharray="2 3" />
+              <line x1="32" y1="56" x2="292" y2="56" stroke="#222630" strokeDasharray="2 3" />
+              <line x1="32" y1="94" x2="292" y2="94" stroke="#323846" />
+              <line x1="32" y1="14" x2="32" y2="94" stroke="#323846" />
+              <text x="29" y="21" textAnchor="end" fill="#71717a" fontSize="7.5" fontFamily="monospace">
+                {liveMaxD.toFixed(0)}mm
               </text>
-              <text x="12" y="96" fill="#64748b" fontSize="8" fontFamily="monospace">
+              <text x="29" y="96" textAnchor="end" fill="#71717a" fontSize="7.5" fontFamily="monospace">
                 0
               </text>
               {chartPath && (
                 <path
                   d={chartPath}
                   fill="none"
-                  stroke={slipping ? '#f43f5e' : '#22d3ee'}
-                  strokeWidth="2"
+                  stroke={slipping ? '#ef4444' : '#38bdf8'}
+                  strokeWidth="1.75"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
@@ -781,193 +792,186 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
         </div>
       </div>
 
-      {/* 120 fps OpenCV Optical Flow Telemetry Strip */}
-      {twin?.optical_flow && (
-        <div
-          aria-label="OpenCV Optical Flow Telemetry"
-          className="flex flex-col gap-2.5 rounded-lg border border-surface-700/80 bg-surface-950/75 p-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <Eye className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-              <span className="text-xs font-semibold uppercase tracking-wide text-slate-200">
-                OpenCV LK {twin.optical_flow.fps} fps
-              </span>
-              <span className="rounded border border-surface-700 bg-surface-850 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-                {twin.optical_flow.frame_count} frames · conf {(twin.optical_flow.confidence * 100).toFixed(0)}%
-              </span>
-            </div>
-
-            {twin.optical_flow.tip_over_detected ? (
-              <span className="rounded-full border border-rose-500/50 bg-rose-500/15 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-rose-200">
-                TIP-OVER DETECTED
-              </span>
-            ) : twin.optical_flow.slip_detected ? (
-              <span className="rounded-full border border-cyan-400/50 bg-cyan-500/15 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-cyan-200">
-                SLIP DETECTED
-              </span>
-            ) : (
-              <span className="rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-amber-200">
-                NO SLIP
-              </span>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 font-mono text-xs sm:grid-cols-4">
-            <div className="rounded-md border border-surface-700/60 bg-surface-900/85 px-2.5 py-1.5">
-              <div className="text-[10px] text-slate-400">μs_cv / μk_cv</div>
-              <div className="font-semibold text-cyan-300">
-                {twin.optical_flow.mu_s_cv != null
-                  ? twin.optical_flow.mu_s_cv.toFixed(3)
-                  : '—'}{' '}
-                /{' '}
-                {twin.optical_flow.mu_k_cv != null
-                  ? twin.optical_flow.mu_k_cv.toFixed(3)
-                  : '—'}
-              </div>
-            </div>
-            <div className="rounded-md border border-surface-700/60 bg-surface-900/85 px-2.5 py-1.5">
-              <div className="text-[10px] text-slate-400">Tracked Features</div>
-              <div className="font-semibold text-slate-100">
-                {twin.optical_flow.tracked_features} pts
-              </div>
-            </div>
-            <div className="rounded-md border border-surface-700/60 bg-surface-900/85 px-2.5 py-1.5">
-              <div className="text-[10px] text-slate-400">Peak Δs</div>
-              <div className="font-semibold text-slate-100">
-                {twin.optical_flow.peak_displacement_mm.toFixed(1)} mm
-              </div>
-            </div>
-            <div className="rounded-md border border-surface-700/60 bg-surface-900/85 px-2.5 py-1.5">
-              <div className="text-[10px] text-slate-400">Max Rot</div>
-              <div
-                className={`font-semibold ${
-                  twin.optical_flow.tip_over_detected ? 'text-rose-300' : 'text-slate-100'
-                }`}
-              >
-                {twin.optical_flow.max_rotation_deg.toFixed(1)}°
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Measured (120 fps) vs. Calibrated MuJoCo Sim2Real Comparison Panel */}
-      {sim2realChart && (
-        <div className="flex flex-col gap-2.5 rounded-lg border border-surface-700/80 bg-surface-950/75 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Activity className="h-3.5 w-3.5 text-emerald-400" />
-              <span className="text-xs font-semibold uppercase tracking-wide text-slate-200">
-                Sim2Real Calibration — Measured 120 fps vs. MuJoCo
-              </span>
-              {selectedSurface !== sim2realChart.data.surface && (
-                <span className="rounded bg-surface-850 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-                  surface: {sim2realChart.data.surface}
+      {/* Lower Split: OpenCV Optical Flow Table + MuJoCo Sim2Real Curve */}
+      {(twin?.optical_flow || sim2realChart) && (
+        <div className="grid grid-cols-1 divide-y divide-surface-700 xl:grid-cols-12 xl:divide-x xl:divide-y-0">
+          {/* 120 fps OpenCV Optical Flow Property Table */}
+          {twin?.optical_flow && (
+            <div
+              aria-label="OpenCV Optical Flow Telemetry"
+              className="flex flex-col bg-surface-900/40 xl:col-span-4"
+            >
+              <div className="flex items-center justify-between border-b border-surface-700 bg-surface-900/80 px-3 py-1.5 font-mono text-[10px] uppercase">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-300">
+                  <Eye className="h-3 w-3 text-zinc-400" />
+                  OpenCV LK {twin.optical_flow.fps} fps
                 </span>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-              <span className="rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-emerald-300">
-                MuJoCo v{sim2realChart.data.mujoco_version}
-              </span>
-              <span className="rounded border border-cyan-500/40 bg-cyan-500/10 px-2 py-0.5 text-cyan-200">
-                Sim2Real RMSE: {sim2realChart.data.rmse_mm.toFixed(2)} mm
-              </span>
-              <span className="rounded border border-violet-500/40 bg-violet-500/10 px-2 py-0.5 text-violet-200">
-                Calibrated μk: {sim2realChart.data.mu_k_calibrated.toFixed(3)}
-              </span>
-              <span className="rounded border border-surface-700 bg-surface-850 px-2 py-0.5 text-slate-300">
-                Test θ: {sim2realChart.data.test_angle_deg.toFixed(1)}°
-              </span>
-              {!sim2realChart.data.slipped && (
-                <span className="rounded border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-amber-200">
-                  NO SLIP (θ_crit &gt; 40°)
+                <span
+                  className={
+                    twin.optical_flow.tip_over_detected
+                      ? 'text-rose-300'
+                      : twin.optical_flow.slip_detected
+                        ? 'text-sky-300'
+                        : 'text-amber-300'
+                  }
+                >
+                  {twin.optical_flow.tip_over_detected
+                    ? 'TIP-OVER'
+                    : twin.optical_flow.slip_detected
+                      ? 'SLIP DETECTED'
+                      : 'NO SLIP'}
                 </span>
-              )}
+              </div>
+
+              <div className="divide-y divide-surface-800/80 font-mono text-[11px] tabular-nums">
+                <div className="flex justify-between px-3 py-1.5">
+                  <span className="text-zinc-500">μs_cv / μk_cv</span>
+                  <span className="text-zinc-100">
+                    {twin.optical_flow.mu_s_cv != null
+                      ? twin.optical_flow.mu_s_cv.toFixed(3)
+                      : '—'}{' '}
+                    /{' '}
+                    {twin.optical_flow.mu_k_cv != null
+                      ? twin.optical_flow.mu_k_cv.toFixed(3)
+                      : '—'}
+                  </span>
+                </div>
+                <div className="flex justify-between px-3 py-1.5">
+                  <span className="text-zinc-500">Tracked Features</span>
+                  <span className="text-zinc-100">{twin.optical_flow.tracked_features} pts</span>
+                </div>
+                <div className="flex justify-between px-3 py-1.5">
+                  <span className="text-zinc-500">Peak Displacement</span>
+                  <span className="text-zinc-100">
+                    {twin.optical_flow.peak_displacement_mm.toFixed(1)} mm
+                  </span>
+                </div>
+                <div className="flex justify-between px-3 py-1.5">
+                  <span className="text-zinc-500">Max Rotation</span>
+                  <span
+                    className={
+                      twin.optical_flow.tip_over_detected ? 'text-rose-300' : 'text-zinc-100'
+                    }
+                  >
+                    {twin.optical_flow.max_rotation_deg.toFixed(1)}°
+                  </span>
+                </div>
+                <div className="flex justify-between px-3 py-1.5">
+                  <span className="text-zinc-500">Frames · Confidence</span>
+                  <span className="text-zinc-300">
+                    {twin.optical_flow.frame_count}f · {(twin.optical_flow.confidence * 100).toFixed(0)}%
+                  </span>
+                </div>
+              </div>
             </div>
-          </div>
+          )}
 
-          <div className="w-full overflow-hidden">
-            <svg viewBox="0 0 560 132" className="h-28 w-full sm:h-32" role="img" aria-label="Measured vs MuJoCo Sim2Real slide displacement chart">
-              {/* Horizontal grid lines */}
-              <line x1="42" y1="20" x2="542" y2="20" stroke="#1e293b" strokeDasharray="3 3" />
-              <line x1="42" y1="66" x2="542" y2="66" stroke="#1e293b" strokeDasharray="3 3" />
-              <line x1="42" y1="112" x2="542" y2="112" stroke="#334155" />
-              <line x1="42" y1="16" x2="42" y2="112" stroke="#334155" />
+          {/* Measured (120 fps) vs. Calibrated MuJoCo Sim2Real Comparison */}
+          {sim2realChart && (
+            <div className="flex flex-col bg-[#0d0f13] xl:col-span-8">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-700 bg-surface-900/80 px-3 py-1.5 font-mono text-[10px] tabular-nums">
+                <div className="flex items-center gap-1.5">
+                  <Activity className="h-3 w-3 text-emerald-400" />
+                  <span className="font-semibold uppercase text-zinc-300">
+                    Sim2Real Calibration · MuJoCo v{sim2realChart.data.mujoco_version}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-zinc-400">
+                  <span>
+                    RMSE <strong className="text-emerald-400">{sim2realChart.data.rmse_mm.toFixed(2)} mm</strong>
+                  </span>
+                  <span>
+                    μk_cal <strong className="text-zinc-100">{sim2realChart.data.mu_k_calibrated.toFixed(3)}</strong>
+                  </span>
+                  <span>θ {sim2realChart.data.test_angle_deg.toFixed(1)}°</span>
+                  {!sim2realChart.data.slipped && (
+                    <span className="text-amber-300">NO SLIP (&gt;40°)</span>
+                  )}
+                </div>
+              </div>
 
-              {/* Y-axis labels */}
-              <text x="38" y="23" textAnchor="end" fill="#64748b" fontSize="9" fontFamily="monospace">
-                {sim2realChart.maxD.toFixed(0)}mm
-              </text>
-              <text x="38" y="69" textAnchor="end" fill="#64748b" fontSize="9" fontFamily="monospace">
-                {(sim2realChart.maxD / 2).toFixed(0)}
-              </text>
-              <text x="38" y="115" textAnchor="end" fill="#64748b" fontSize="9" fontFamily="monospace">
-                0
-              </text>
+              <div className="flex-1 p-2.5">
+                <svg
+                  viewBox="0 0 560 132"
+                  className="h-32 w-full"
+                  role="img"
+                  aria-label="Measured vs MuJoCo Sim2Real slide displacement chart"
+                >
+                  <line x1="42" y1="20" x2="542" y2="20" stroke="#222630" strokeDasharray="3 3" />
+                  <line x1="42" y1="66" x2="542" y2="66" stroke="#222630" strokeDasharray="3 3" />
+                  <line x1="42" y1="112" x2="542" y2="112" stroke="#323846" />
+                  <line x1="42" y1="16" x2="42" y2="112" stroke="#323846" />
 
-              {/* X-axis labels */}
-              <text x="42" y="126" fill="#64748b" fontSize="9" fontFamily="monospace">
-                0.0s
-              </text>
-              <text x="292" y="126" textAnchor="middle" fill="#64748b" fontSize="9" fontFamily="monospace">
-                {(sim2realChart.maxT / 2).toFixed(2)}s
-              </text>
-              <text x="542" y="126" textAnchor="end" fill="#64748b" fontSize="9" fontFamily="monospace">
-                {sim2realChart.maxT.toFixed(2)}s
-              </text>
+                  <text x="38" y="23" textAnchor="end" fill="#71717a" fontSize="9" fontFamily="monospace">
+                    {sim2realChart.maxD.toFixed(0)}mm
+                  </text>
+                  <text x="38" y="69" textAnchor="end" fill="#71717a" fontSize="9" fontFamily="monospace">
+                    {(sim2realChart.maxD / 2).toFixed(0)}
+                  </text>
+                  <text x="38" y="115" textAnchor="end" fill="#71717a" fontSize="9" fontFamily="monospace">
+                    0
+                  </text>
 
-              {/* Calibrated MuJoCo curve (emerald solid) */}
-              {sim2realChart.simulatedPath && (
-                <path
-                  d={sim2realChart.simulatedPath}
-                  fill="none"
-                  stroke="#10b981"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              )}
+                  <text x="42" y="126" fill="#71717a" fontSize="9" fontFamily="monospace">
+                    0.0s
+                  </text>
+                  <text x="292" y="126" textAnchor="middle" fill="#71717a" fontSize="9" fontFamily="monospace">
+                    {(sim2realChart.maxT / 2).toFixed(2)}s
+                  </text>
+                  <text x="542" y="126" textAnchor="end" fill="#71717a" fontSize="9" fontFamily="monospace">
+                    {sim2realChart.maxT.toFixed(2)}s
+                  </text>
 
-              {/* Measured 120 fps curve (cyan dashed + sample dots) */}
-              {sim2realChart.measuredPath && (
-                <path
-                  d={sim2realChart.measuredPath}
-                  fill="none"
-                  stroke="#22d3ee"
-                  strokeWidth="1.6"
-                  strokeDasharray="4 3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              )}
-              {sim2realChart.measuredDots.map((pt, i) => (
-                <circle
-                  key={i}
-                  cx={pt.x.toFixed(1)}
-                  cy={pt.y.toFixed(1)}
-                  r="2.1"
-                  fill="#22d3ee"
-                  opacity="0.85"
-                />
-              ))}
-            </svg>
-          </div>
+                  {sim2realChart.simulatedPath && (
+                    <path
+                      d={sim2realChart.simulatedPath}
+                      fill="none"
+                      stroke="#22c55e"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-slate-400">
-            <div className="flex items-center gap-4">
-              <span className="inline-flex items-center gap-1.5 text-cyan-300">
-                <span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-cyan-400" />
-                Measured 120 fps (μk est {sim2realChart.data.mu_k_measured_est.toFixed(3)})
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-emerald-300">
-                <span className="inline-block h-0.5 w-4 bg-emerald-400" />
-                MuJoCo Calibrated (μk {sim2realChart.data.mu_k_calibrated.toFixed(3)})
-              </span>
+                  {sim2realChart.measuredPath && (
+                    <path
+                      d={sim2realChart.measuredPath}
+                      fill="none"
+                      stroke="#38bdf8"
+                      strokeWidth="1.6"
+                      strokeDasharray="4 3"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
+                  {sim2realChart.measuredDots.map((pt, i) => (
+                    <circle
+                      key={i}
+                      cx={pt.x.toFixed(1)}
+                      cy={pt.y.toFixed(1)}
+                      r="2.1"
+                      fill="#38bdf8"
+                      opacity="0.9"
+                    />
+                  ))}
+                </svg>
+
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] tabular-nums text-zinc-500">
+                  <div className="flex flex-wrap items-center gap-4">
+                    <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                      <span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-sky-400" />
+                      Measured 120 fps (μk est {sim2realChart.data.mu_k_measured_est.toFixed(3)})
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                      <span className="inline-block h-0.5 w-4 bg-emerald-400" />
+                      MuJoCo Calibrated (μk {sim2realChart.data.mu_k_calibrated.toFixed(3)})
+                    </span>
+                  </div>
+                  <span>Rapier CoM: off-center inertia active</span>
+                </div>
+              </div>
             </div>
-            <span>Rapier CoM: off-center inertia active</span>
-          </div>
+          )}
         </div>
       )}
     </section>

@@ -21,13 +21,13 @@ from pydantic import ValidationError
 
 from backend.models import AiAnalysisResult
 
-logger = logging.getLogger("twinforge.ai_inspector")
+logger = logging.getLogger("barytwin.inspector")
 
 GEMINI_MODEL = "gemini-2.5-flash"
 GEMINI_ENDPOINT = (
     f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
 )
-OFFLINE_MODEL = "twinforge-physics-rules-v1"
+OFFLINE_MODEL = "barytwin-physics-rules-v1"
 GEMINI_TIMEOUT_S = 12.0
 
 

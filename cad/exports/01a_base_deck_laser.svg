@@ -1,27 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="350.0mm" height="256.0mm" viewBox="0 0 350.0 256.0">
-  <!-- TwinForge 3D — 330x236x5 mm Laser-Cut Base Deck (Rainbow RBL4060 80W CO2) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="350.0mm" height="320.0mm" viewBox="0 0 350.0 320.0">
+  <!-- BaryTwin — 330x300x5 mm Laser-Cut Base Deck (Rainbow RBL4060 80W CO2) -->
   <g fill="none" stroke-width="0.2">
-    <circle cx="24.00" cy="232.00" r="2.25" stroke="#0000ff" />
+    <circle cx="24.00" cy="296.00" r="2.25" stroke="#0000ff" />
     <circle cx="24.00" cy="24.00" r="2.25" stroke="#0000ff" />
-    <circle cx="326.00" cy="232.00" r="2.25" stroke="#0000ff" />
+    <circle cx="326.00" cy="296.00" r="2.25" stroke="#0000ff" />
     <circle cx="326.00" cy="24.00" r="2.25" stroke="#0000ff" />
-    <circle cx="133.00" cy="222.00" r="2.25" stroke="#0000ff" />
-    <circle cx="177.00" cy="222.00" r="2.25" stroke="#0000ff" />
-    <circle cx="133.00" cy="34.00" r="2.25" stroke="#0000ff" />
-    <circle cx="177.00" cy="34.00" r="2.25" stroke="#0000ff" />
-    <circle cx="111.00" cy="7.00" r="2.25" stroke="#0000ff" />
-    <circle cx="143.00" cy="7.00" r="2.25" stroke="#0000ff" />
-    <circle cx="97.00" cy="224.00" r="1.75" stroke="#0000ff" />
-    <circle cx="109.00" cy="224.00" r="1.75" stroke="#0000ff" />
-    <circle cx="29.00" cy="172.00" r="2.25" stroke="#0000ff" />
-    <circle cx="29.00" cy="84.00" r="2.25" stroke="#0000ff" />
-    <circle cx="77.00" cy="172.00" r="2.25" stroke="#0000ff" />
-    <circle cx="77.00" cy="84.00" r="2.25" stroke="#0000ff" />
-    <circle cx="273.00" cy="160.00" r="2.25" stroke="#0000ff" />
-    <circle cx="273.00" cy="96.00" r="2.25" stroke="#0000ff" />
-    <circle cx="321.00" cy="160.00" r="2.25" stroke="#0000ff" />
-    <circle cx="321.00" cy="96.00" r="2.25" stroke="#0000ff" />
-    <rect x="10.00" y="10.00" width="330.00" height="236.00" stroke="#ff0000" />
+    <circle cx="167.00" cy="264.00" r="2.25" stroke="#0000ff" />
+    <circle cx="223.00" cy="264.00" r="2.25" stroke="#0000ff" />
+    <circle cx="167.00" cy="56.00" r="2.25" stroke="#0000ff" />
+    <circle cx="223.00" cy="56.00" r="2.25" stroke="#0000ff" />
+    <circle cx="234.00" cy="33.00" r="2.25" stroke="#0000ff" />
+    <circle cx="266.00" cy="33.00" r="2.25" stroke="#0000ff" />
+    <circle cx="35.00" cy="282.00" r="2.25" stroke="#0000ff" />
+    <circle cx="35.00" cy="234.00" r="2.25" stroke="#0000ff" />
+    <circle cx="123.00" cy="282.00" r="2.25" stroke="#0000ff" />
+    <circle cx="123.00" cy="234.00" r="2.25" stroke="#0000ff" />
+    <circle cx="29.00" cy="200.00" r="2.25" stroke="#0000ff" />
+    <circle cx="29.00" cy="120.00" r="2.25" stroke="#0000ff" />
+    <circle cx="77.00" cy="200.00" r="2.25" stroke="#0000ff" />
+    <circle cx="77.00" cy="120.00" r="2.25" stroke="#0000ff" />
+    <rect x="10.00" y="10.00" width="330.00" height="300.00" stroke="#ff0000" />
   </g>
 </svg>

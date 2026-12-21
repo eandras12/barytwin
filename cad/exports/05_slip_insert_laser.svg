@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="170.0mm" height="170.0mm" viewBox="0 0 170.0 170.0">
-  <!-- TwinForge 3D — Ø150x3 mm Acrylic Slip Insert (Rainbow RBL4060 / Makeblock Laserbox) -->
+  <!-- BaryTwin — Ø150x3 mm Acrylic Slip Insert (Rainbow RBL4060 / Makeblock Laserbox) -->
   <g fill="none" stroke-width="0.2">
-    <circle cx="85.00" cy="85.00" r="75.00" stroke="#ff0000" />
-    <circle cx="160.00" cy="85.00" r="7.00" stroke="#0000ff" />
     <circle cx="85.00" cy="85.00" r="1.00" stroke="#0000ff" />
+    <path d="M 159.673,78.008 A 75.00,75.00 0 1,0 159.673,91.992 A 7.00,7.00 0 0,1 159.673,78.008 Z" stroke="#ff0000" />
   </g>
 </svg>

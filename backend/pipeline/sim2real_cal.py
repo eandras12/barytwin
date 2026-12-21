@@ -40,19 +40,20 @@ def _build_incline_mjcf_xml(
     hx, hy, hz = lx * 0.5, ly * 0.5, lz * 0.5
     mass = max(float(mass_kg), 0.01)
 
-    # Floor friction is set near zero so effective contact friction max(floor, box) == box mu_k
-    return f"""<mujoco model="twinforge_sim2real_incline">
+    # Floor friction is set near zero so effective contact friction max(floor, box) == box mu_k.
+    # solref timeconst=0.005 (>= 2.5 * timestep) + elliptic cone avoids pyramidal contact stiffness jitter.
+    return f"""<mujoco model="barytwin_sim2real_incline">
   <compiler angle="radian"/>
-  <option timestep="{SIM_TIMESTEP_S}" gravity="{gx:.8f} 0 {gz:.8f}" integrator="implicitfast" cone="pyramidal"/>
+  <option timestep="{SIM_TIMESTEP_S}" gravity="{gx:.8f} 0 {gz:.8f}" integrator="implicitfast" cone="elliptic"/>
   <worldbody>
     <geom name="incline_plane" type="plane" size="5 5 0.01" condim="3"
-          friction="0.0001 0.0001 0.0001" solref="0.002 1" solimp="0.95 0.99 0.0005"/>
+          friction="0.0001 0.0001 0.0001" solref="0.005 1" solimp="0.95 0.99 0.0005"/>
     <body name="slider" pos="0 0 {hz:.6f}">
       <joint name="slide_x" type="slide" axis="1 0 0" damping="0"/>
       <joint name="slide_z" type="slide" axis="0 0 1" damping="0"/>
       <geom name="slider_geom" type="box" size="{hx:.6f} {hy:.6f} {hz:.6f}" mass="{mass:.6f}"
             condim="3" friction="{mu_k_init:.6f} 0.005 0.0001"
-            solref="0.002 1" solimp="0.95 0.99 0.0005"/>
+            solref="0.005 1" solimp="0.95 0.99 0.0005"/>
     </body>
   </worldbody>
 </mujoco>
