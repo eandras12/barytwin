@@ -9,7 +9,9 @@ Optimized specifically for Széchenyi István Egyetem — Mobilis FabLab rules &
     * 10 unique printed designs (11 pieces, including two posts)
 
 Nominal dimensions for the CAD model and serial defaults:
-- Nominal 0-40 deg tilt, requires separate stub shafts and physical clearance tests:
+- Nominal 0-40 deg tilt with split Ø8 mm trunnion stub shafts (35 mm on -Y, 50 mm on +Y drive side):
+    * Clears central rotation NEMA17 by +56.8 mm on both sides (0.0 mm³ overlap; NO continuous 250 mm rod!).
+    * Stepped 608ZZ bearing seats (Ø22.25 x 7.5 mm pocket + Ø16.0 mm inner shoulder) in 01b_trunnion_post.
     * Z-rail tower sits on -X side (X = -142 mm); +X is wide-open downhill front!
     * TRUNNION_AXIS_Z_MM = 92.0 mm (+15.1 mm above base deck at 40 deg!).
 - 3:1 GT2 tilt drive: 20T (5 mm) + 60T (8 mm) pulleys with GT2-200mm closed belt (C = 58.52 mm).
@@ -69,6 +71,11 @@ NEMA17_PILOT_DIA_MM = 22.0 + 2 * FDM_CLEARANCE_MM
 M3_CLEARANCE_DIA_MM = 3.0 + 2 * FDM_CLEARANCE_MM
 M4_CLEARANCE_DIA_MM = 4.0 + 2 * FDM_CLEARANCE_MM
 BEARING_608_OD_MM = 22.0 + FDM_CLEARANCE_MM
+BEARING_608_WIDTH_MM = 7.0
+BEARING_608_SEAT_DEPTH_MM = BEARING_608_WIDTH_MM + 0.5  # 7.5 mm pocket -> positive axial seat for 608ZZ!
+BEARING_608_SHOULDER_ID_MM = 16.0                       # Clears 608ZZ Ø12 mm inner race while retaining Ø22 mm outer race
+TRUNNION_STUB_NEG_LEN_MM = 35.0                         # -Y non-drive stub shaft (Y in [-113, -78], +56.8 mm clear of motor!)
+TRUNNION_STUB_POS_LEN_MM = 50.0                         # +Y 60T GT2 drive stub shaft (Y in [+78, +128], coplanar with 20T!)
 ROD_8MM_CLEARANCE_DIA_MM = 8.0 + FDM_CLEARANCE_MM
 LM8UU_OD_MM = 15.0 + FDM_CLEARANCE_MM
 T8_NUT_BORE_MM = 10.3               # Standard T8 brass nut neck (10.2 mm OD); 1.25 mm wall to 4x M3 holes
@@ -219,11 +226,25 @@ def build_01b_trunnion_post():
             post_h,
             align=(Align.CENTER, Align.CENTER, Align.MIN),
         )
-        # 608ZZ bearing bore along Y at height TRUNNION_AXIS_Z_MM - BASE_PLATE_THICK_MM
+        # Stepped 608ZZ bearing bore along Y at height TRUNNION_AXIS_Z_MM - BASE_PLATE_THICK_MM:
+        # Ø22.25 x 7.5 mm outer pocket + Ø16.0 mm inner retaining shoulder (captures 608ZZ outer race cleanly!)
         with Locations(Pos(0.0, 0.0, TRUNNION_AXIS_Z_MM - BASE_PLATE_THICK_MM) * Rot(90, 0, 0)):
             Cylinder(
-                radius=BEARING_608_OD_MM / 2.0,
+                radius=BEARING_608_SHOULDER_ID_MM / 2.0,
                 height=TRUNNION_POST_THICK_MM + 4.0,
+                mode=Mode.SUBTRACT,
+            )
+        with Locations(
+            Pos(
+                0.0,
+                TRUNNION_POST_THICK_MM / 2.0 - BEARING_608_SEAT_DEPTH_MM / 2.0,
+                TRUNNION_AXIS_Z_MM - BASE_PLATE_THICK_MM,
+            )
+            * Rot(90, 0, 0)
+        ):
+            Cylinder(
+                radius=BEARING_608_OD_MM / 2.0,
+                height=BEARING_608_SEAT_DEPTH_MM + 0.5,
                 mode=Mode.SUBTRACT,
             )
         # Integrated 2x M3 Tilt-Home endstop holes (9.5 mm pitch) on -X side under 02_tilt_cradle bottom (Z_global=72 mm):
@@ -872,6 +893,8 @@ def build_and_export_all(export_dir: Path = EXPORT_DIR) -> Tuple[Compound, Dict[
         "mag_sensor_azimuth_deg": 180.0,
         "z_home_offset_mm": round(CAD_Z_HOME_OFFSET_MM, 2),
         "trunnion_axis_z_mm": TRUNNION_AXIS_Z_MM,
+        "trunnion_stub_neg_len_mm": TRUNNION_STUB_NEG_LEN_MM,
+        "trunnion_stub_pos_len_mm": TRUNNION_STUB_POS_LEN_MM,
         "gt2_belt_center_distance_mm": round(math.hypot(TILT_BRACKET_CENTER_X_MM, TRUNNION_AXIS_Z_MM - (BASE_PLATE_THICK_MM + TILT_MOTOR_SHAFT_LOCAL_Z_MM)), 2),
     }
 

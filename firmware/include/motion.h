@@ -80,6 +80,11 @@ public:
         float target_mm,
         float speed_mm_per_s = kDefaultZSpeedMmPerS) noexcept;
 
+    // Optional non-blocking abort predicate polled every 32 steps during moves and homing
+    // (used on ESP32-S3 to honor an incoming USB-CDC STOP frame mid-move).
+    using AbortCheckFn = bool (*)() noexcept;
+    void set_abort_check(AbortCheckFn fn) noexcept { abort_check_ = fn; }
+
     // Immediately disables all TMC2209 motor coils (ENABLE = HIGH) and clears is_homed.
     void emergency_stop() noexcept;
 
@@ -99,9 +104,9 @@ public:
 private:
     void enable_steppers() noexcept;
     void disable_steppers() noexcept;
-    [[nodiscard]] bool execute_profile(uint8_t step_pin,
-                                       uint8_t dir_pin,
-                                       const TrapezoidProfile& profile) noexcept;
+    [[nodiscard]] contract::StatusCode execute_profile(uint8_t step_pin,
+                                                       uint8_t dir_pin,
+                                                       const TrapezoidProfile& profile) noexcept;
 
     bool is_homed_ = false;
     bool steppers_enabled_ = false;
@@ -115,6 +120,7 @@ private:
     bool endstop_z_home_ = false;
     TrapezoidProfile last_profile_{};
     int64_t total_steps_executed_ = 0;
+    AbortCheckFn abort_check_ = nullptr;
 };
 
 }  // namespace twinforge::motion

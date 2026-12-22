@@ -133,9 +133,10 @@ void MotionController::disable_steppers() noexcept {
     steppers_enabled_ = false;
 }
 
-bool MotionController::execute_profile(uint8_t step_pin,
-                                      uint8_t dir_pin,
-                                      const TrapezoidProfile& profile) noexcept {
+contract::StatusCode MotionController::execute_profile(uint8_t step_pin,
+                                                       uint8_t dir_pin,
+                                                       const TrapezoidProfile& profile) noexcept {
+    using contract::StatusCode;
     last_profile_ = profile;
     // A zero-step command at home still needs the final limit-switch check.
     if (profile.total_steps > 0) {
@@ -155,6 +156,12 @@ bool MotionController::execute_profile(uint8_t step_pin,
     };
     const uint32_t cruise_period_us = static_cast<uint32_t>(1000000.0f / peak_sps);
     for (int32_t i = 0; i < profile.total_steps; ++i) {
+        // Poll mid-move abort callback (e.g. incoming USB-CDC STOP) every 32 steps (< 8 ms).
+        if ((i & 0x1F) == 0 && abort_check_ != nullptr && abort_check_()) {
+            total_steps_executed_ += i;
+            emergency_stop();
+            return StatusCode::EMERGENCY_STOP;
+        }
         // Abort on early contact or a switch which remains asserted after
         // moving 2 deg / 2 mm away. Never report the target as reached.
         const bool unexpected_endstop = (tilt || z) && at_limit() &&
@@ -164,7 +171,7 @@ bool MotionController::execute_profile(uint8_t step_pin,
         if (unexpected_endstop || lost_tilt_home) {
             total_steps_executed_ += i;
             emergency_stop();
-            return false;
+            return StatusCode::ENDSTOP_TRIGGERED;
         }
         uint32_t period_us = cruise_period_us;
         if (i < profile.accel_steps && profile.accel_steps > 0) {
@@ -190,14 +197,18 @@ bool MotionController::execute_profile(uint8_t step_pin,
     if ((tilt || z) && dest == 0 && !at_limit()) {
         total_steps_executed_ += profile.total_steps;
         emergency_stop();
-        return false;
+        return StatusCode::ENDSTOP_TRIGGERED;
     }
 #else
     (void)step_pin;
+    if (profile.total_steps > 0 && abort_check_ != nullptr && abort_check_()) {
+        emergency_stop();
+        return StatusCode::EMERGENCY_STOP;
+    }
 #endif
 
     total_steps_executed_ += profile.total_steps;
-    return true;
+    return StatusCode::OK;
 }
 
 contract::StatusCode MotionController::home_all(int32_t tilt_search_steps) noexcept {
@@ -213,6 +224,10 @@ contract::StatusCode MotionController::home_all(int32_t tilt_search_steps) noexc
     digitalWrite(Pinout::kStepperTiltDir, kLevelLow);
     int32_t tilt_steps = 0;
     while (digitalRead(Pinout::kEndstopTiltHome) != kLevelLow && tilt_steps < tilt_search_steps) {
+        if ((tilt_steps & 0x1F) == 0 && abort_check_ != nullptr && abort_check_()) {
+            emergency_stop();
+            return StatusCode::EMERGENCY_STOP;
+        }
         digitalWrite(Pinout::kStepperTiltStep, kLevelHigh);
         delayMicroseconds(kHomingTiltHalfPeriodUs);
         digitalWrite(Pinout::kStepperTiltStep, kLevelLow);
@@ -232,6 +247,10 @@ contract::StatusCode MotionController::home_all(int32_t tilt_search_steps) noexc
     digitalWrite(Pinout::kStepperZDir, kLevelLow);
     int32_t z_steps = 0;
     while (!read_endstop_z_home() && read_endstop_tilt_home() && z_steps < kMaxZHomingSteps) {
+        if ((z_steps & 0x1F) == 0 && abort_check_ != nullptr && abort_check_()) {
+            emergency_stop();
+            return StatusCode::EMERGENCY_STOP;
+        }
         const uint32_t half_us = compute_z_homing_half_period_us(z_steps);
         digitalWrite(Pinout::kStepperZStep, kLevelHigh);
         delayMicroseconds(half_us);
@@ -249,6 +268,10 @@ contract::StatusCode MotionController::home_all(int32_t tilt_search_steps) noexc
     }
 #else
     (void)tilt_search_steps;
+    if (abort_check_ != nullptr && abort_check_()) {
+        emergency_stop();
+        return StatusCode::EMERGENCY_STOP;
+    }
 #endif
 
     tilt_steps_ = 0;
@@ -290,8 +313,9 @@ contract::StatusCode MotionController::move_tilt_deg(float target_deg,
     if (max_sps < 1.0f) return StatusCode::OUT_OF_RANGE;
     const TrapezoidProfile profile = plan_trapezoid_profile(delta_steps, max_sps, kDefaultAccelSps2);
 
-    if (!execute_profile(Pinout::kStepperTiltStep, Pinout::kStepperTiltDir, profile)) {
-        return StatusCode::ENDSTOP_TRIGGERED;
+    const StatusCode st = execute_profile(Pinout::kStepperTiltStep, Pinout::kStepperTiltDir, profile);
+    if (st != StatusCode::OK) {
+        return st;
     }
 
     tilt_steps_ += delta_steps;
@@ -324,8 +348,9 @@ contract::StatusCode MotionController::move_rotate_deg(float target_deg,
     if (max_sps < 1.0f) return StatusCode::OUT_OF_RANGE;
     const TrapezoidProfile profile = plan_trapezoid_profile(delta_steps, max_sps, kDefaultAccelSps2);
 
-    if (!execute_profile(Pinout::kStepperRotateStep, Pinout::kStepperRotateDir, profile)) {
-        return StatusCode::ENDSTOP_TRIGGERED;
+    const StatusCode st = execute_profile(Pinout::kStepperRotateStep, Pinout::kStepperRotateDir, profile);
+    if (st != StatusCode::OK) {
+        return st;
     }
 
     rotate_steps_ += delta_steps;
@@ -358,8 +383,9 @@ contract::StatusCode MotionController::move_z_mm(float target_mm,
     if (max_sps < 1.0f) return StatusCode::OUT_OF_RANGE;
     const TrapezoidProfile profile = plan_trapezoid_profile(delta_steps, max_sps, kDefaultAccelSps2);
 
-    if (!execute_profile(Pinout::kStepperZStep, Pinout::kStepperZDir, profile)) {
-        return StatusCode::ENDSTOP_TRIGGERED;
+    const StatusCode st = execute_profile(Pinout::kStepperZStep, Pinout::kStepperZDir, profile);
+    if (st != StatusCode::OK) {
+        return st;
     }
 
     z_steps_ += delta_steps;

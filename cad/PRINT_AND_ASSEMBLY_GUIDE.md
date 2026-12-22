@@ -95,14 +95,16 @@ Két dolgot vágunk ki lézerrel, mindkettőnél **1. KÉK réteg (`CUT_INNER`) 
 
 ### 1. Lépés: Alaplap (`01a_base_deck_laser`) + Csapágytornyok (`01b`) + Motortartó (`01c`) + Elektronika-tálca (`01d`)
 1. Csavarozd fel a **2 db `01b_trunnion_post`** csapágytornyot, a **`01c_tilt_motor_bracket`** billentő motortartót (`+X/+Y` sarok) és a **`01d_electronics_tray`** tálcát (`-X/-Y` sarok, 90°-kal elforgatva!) az `5 mm`-es lézervágott alaplapra `M4×16 mm` csavarokkal + anyákkal.
-2. Nyomj be **2 db `608ZZ` csapágyat** a két `01b` csapágytorony nagy kerek lyukaiba.
+2. Nyomj be **2 db `608ZZ` csapágyat** a két `01b` csapágytorony lépcsős **`Ø22.25 × 7.5 mm`-es csapágyfészkébe** (a `Ø16.0 mm`-es belső váll ütközésig megtámasztja a csapágy külső gyűrűjét!).
 3. Csavarozd fel a **Billentő NEMA17 motort** a `01c` motortartóra **4 db `M3×10 mm`** csavarral úgy, hogy a **motor teste KIFELÉ (`+Y`), a tengelye pedig BEFELÉ (`-Y`, a `60T` szíjtárcsa síkjába)** mutasson!
 4. Csavarozd fel a **Billentés Home végálláskapcsolót** (`2× M3`, `9.5 mm` osztás) a **`-Y` oldali `01b_trunnion_post` csapágytorony belső oldalán lévő két integrált `M3` furatra** (`Z = 61.5 mm` — közvetlenül a billentő bölcső `-X` pereme alatt, így pontosan `0°`-nál kattan be!), majd alul a 4 sarokba tekerj `M4` gumilábakat.
 - [ ] **Ellenőrzés:** A két `608ZZ` csapágy stabilan ül, nem esik ki, és a belső gyűrűje szabadon forog.
 
 ### 2. Lépés: Billentő Bölcső (`02_tilt_cradle`), GT2 3:1 Hajtás & IMU beszerelése
 1. Helyezd a **LSM6DSO** (vagy **MPU6050**) gyorsulásmérő modult laposan a bölcső `-X/-Y` sarkában lévő `26×26 mm`-es zsebbe. **KRITIKUS IRÁNYÍTÁS (előjel!):** a NYÁK-ra szitázott **`+X` nyíl a `-X` oldal (a Z-torony, azaz a „felfelé emelkedő” oldal) felé**, a **`+Z` tengely pedig FELFELÉ** nézzen! Így `+30°`-os billentésnél valóban `+30.0°`-ot mér (nem `-30°`-ot!). Rögzítsd `M3` csavarral vagy kétoldalas szivacsos ragasztóval, hogy ne billegjen.
-2. **Az átmenő tengely itt nem használható.** A kétoldali tengelycsonk méretét és rögzítését a fenti illesztési vizsgálat után kell meghatározni. A tervezett áttétel 20T és 60T, a névleges tengelytáv 58,5 mm. A hajtást csak jóváhagyott mechanikai terv alapján szereld össze.
+2. **Osztott billentő-tengelycsonkok (NEM átmenő rúd!):** A 3. `Ø8 mm × 250 mm`-es acélrúdból vágj le Dremellel két rövid tengelycsonkot (**`-Y` oldal: `35 mm`**, **`+Y` hajtó oldal: `50 mm`**) — így a két csonk **`+56.8 mm`-rel szabadon elkerüli** a középső forgató NEMA17 motort (`0.0 mm³` ütközés!).
+   - Tegyél `2-2 db` szabványos `M8` alátétet (`~3.2 mm`) a `02` bölcsőfül és a `01b` torony belső oldala közé, dugd be mindkét tengelycsonkot a `608ZZ` csapágyon át a `02` bölcsőfülbe, reszelj egy kis lapolást a csonkokra a csavar alá, és rögzítsd felülről **2 db `M3×12 mm` rögzítőcsavarral**!
+   - A `-Y` tengelycsonk külső végére tegyél egy `Ø8 mm` tengelygyűrűt (shaft collar), a `+Y` (`50 mm`-es) tengelycsonk külső végére pedig csavarozd fel a **`60T` (`Ø8 mm` furat) GT2 szíjtárcsát** (`Y = +112..129 mm`, egy síkban a `01c` motortartó **`20T` (`Ø5 mm` furat)** szíjtárcsájával!), majd fűzd rá a **`GT2-200mm`** zárt szíjat (`58.52 mm` tengelytáv!).
 - [ ] **Ellenőrzés:** A bölcső simán, akadás nélkül tud billenni $0^\circ$ és $40^\circ$ között (`+15 mm` légrés marad az alaplap fölött teljes `40°`-nál is!), és $0^\circ$-nál pontosan megnyomja a billentés végálláskapcsolót!
 
 ### 3. Lépés: 3× Álló, Tangenciális YZC-131 Mérőcella (`02` → `03`) & Szabadon Forgó Asztal (`04`)

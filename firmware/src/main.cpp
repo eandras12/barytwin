@@ -196,8 +196,14 @@ contract::RpcResponse FirmwareController::dispatch_rpc(
         resp.status = StatusCode::SENSOR_FAULT;
         resp.message = "invalid_sensor_sample";
     }
-    if (resp.status == StatusCode::ENDSTOP_TRIGGERED || resp.status == StatusCode::SENSOR_FAULT) {
-        if (resp.status == StatusCode::ENDSTOP_TRIGGERED) resp.message = "endstop_fault";
+    if (resp.status == StatusCode::ENDSTOP_TRIGGERED ||
+        resp.status == StatusCode::SENSOR_FAULT ||
+        resp.status == StatusCode::EMERGENCY_STOP) {
+        if (resp.status == StatusCode::ENDSTOP_TRIGGERED) {
+            resp.message = "endstop_fault";
+        } else if (resp.status == StatusCode::EMERGENCY_STOP) {
+            resp.message = "aborted_by_usb_stop";
+        }
         motion_.emergency_stop();
         sensors_.set_led(0, false);
         state_ = SystemState::FAULT;
@@ -418,18 +424,66 @@ twinforge::firmware::FirmwareController g_controller{};
 char g_rx_buf[twinforge::contract::kMaxFrameBytes];
 std::size_t g_rx_len = 0;
 bool g_rx_overflow = false;
+bool g_pending_stop_ready = false;
+uint32_t g_pending_stop_seq = 0;
+
+// Polled every 32 steps during homing/moves so a USB-CDC STOP frame cuts motor
+// power within milliseconds instead of waiting for the full trajectory to finish.
+bool check_serial_stop_pending() noexcept {
+    while (Serial.available() > 0) {
+        const int ch = Serial.read();
+        if (ch < 0) continue;
+        if (ch == twinforge::contract::kFrameDelimiter) {
+            if (g_rx_overflow) {
+                g_rx_overflow = false;
+                g_rx_len = 0;
+            } else if (g_rx_len > 0) {
+                twinforge::contract::RpcRequest req{};
+                const bool ok = twinforge::firmware::parse_request_ndjson(
+                    std::string_view(g_rx_buf, g_rx_len), req);
+                g_rx_len = 0;
+                if (ok && req.cmd == twinforge::contract::CommandType::STOP) {
+                    g_pending_stop_seq = req.seq_id;
+                    g_pending_stop_ready = true;
+                    return true;
+                }
+            }
+        } else if (g_rx_overflow) {
+            // Discard remaining bytes of oversized frame until newline
+        } else if (g_rx_len < sizeof(g_rx_buf) - 1u) {
+            g_rx_buf[g_rx_len++] = static_cast<char>(ch);
+        } else {
+            g_rx_overflow = true;
+            g_rx_len = 0;
+        }
+    }
+    return false;
+}
+
+void flush_pending_stop() {
+    if (!g_pending_stop_ready) return;
+    g_pending_stop_ready = false;
+    twinforge::contract::RpcRequest stop_req{};
+    stop_req.seq_id = g_pending_stop_seq;
+    stop_req.cmd = twinforge::contract::CommandType::STOP;
+    const auto resp = g_controller.dispatch_rpc(stop_req);
+    const auto out = twinforge::firmware::format_response_ndjson(resp);
+    Serial.print(out.c_str());
+}
 #endif
 }  // namespace
 
 void setup() {
     g_controller.init();
 #ifdef ARDUINO
+    g_controller.motion().set_abort_check(&check_serial_stop_pending);
     Serial.begin(twinforge::contract::kNominalBaudRate);
 #endif
 }
 
 void loop() {
 #ifdef ARDUINO
+    flush_pending_stop();
     // Bounded NDJSON line reader with true overflow latch (discards oversized frames until '\n')
     while (Serial.available() > 0) {
         const int ch = Serial.read();
@@ -441,10 +495,11 @@ void loop() {
                 const auto err_out = twinforge::firmware::handle_ndjson_line(g_controller, "");
                 Serial.print(err_out.c_str());
             } else if (g_rx_len > 0) {
-                const auto out = twinforge::firmware::handle_ndjson_line(
-                    g_controller, std::string_view(g_rx_buf, g_rx_len));
-                Serial.print(out.c_str());
+                const std::string line_copy(g_rx_buf, g_rx_len);
                 g_rx_len = 0;
+                const auto out = twinforge::firmware::handle_ndjson_line(g_controller, line_copy);
+                Serial.print(out.c_str());
+                flush_pending_stop();
             }
         } else if (g_rx_overflow) {
             // Discard remaining bytes of oversized frame until newline

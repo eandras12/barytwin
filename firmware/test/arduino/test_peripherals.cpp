@@ -13,7 +13,12 @@ namespace {
 bool hx_timeout = false, hx_stuck_low = false, z_stuck_low = false;
 bool z_stuck_high = false;
 int hx_pulses = 0, z_steps = 0, z_dir = 1;
+int abort_after_z_steps = -1;
 int checks = 0;
+
+bool simulated_usb_stop_abort() noexcept {
+    return abort_after_z_steps >= 0 && z_steps >= abort_after_z_steps;
+}
 
 void check(bool value, const char* message) {
     if (!value) {
@@ -128,5 +133,22 @@ int main() {
     check(request(CommandType::MOVE_Z, 110).status == StatusCode::ENDSTOP_TRIGGERED &&
           fw.state() == SystemState::FAULT && !fw.motion().steppers_enabled() &&
           z_steps == 800, "Z stuck-low endstop must abort travel");
+    z_stuck_low = false;
+    z_steps = 0;
+    check(request(CommandType::HOME).status == StatusCode::OK, "recover HOME before USB STOP test");
+    RpcRequest led_req{};
+    led_req.cmd = CommandType::SET_LED;
+    led_req.led_brightness = 180;
+    led_req.led_cross_pol = true;
+    check(fw.dispatch_rpc(led_req).status == StatusCode::OK, "turn LED on before mid-move STOP");
+    fw.motion().set_abort_check(&simulated_usb_stop_abort);
+    abort_after_z_steps = 32;
+    const auto stop_resp = request(CommandType::MOVE_Z, 110);
+    check(stop_resp.status == StatusCode::EMERGENCY_STOP &&
+          fw.state() == SystemState::FAULT && !fw.motion().steppers_enabled() &&
+          !fw.motion().is_homed() && fw.sensors().led_brightness() == 0 &&
+          z_steps == 32, "mid-move USB STOP halts 44000-step Z move at step 32");
+    abort_after_z_steps = -1;
+    fw.motion().set_abort_check(nullptr);
     std::cout << checks << " simulated Arduino I/O checks passed\n";
 }

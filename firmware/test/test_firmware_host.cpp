@@ -607,6 +607,52 @@ void test_sensor_faults() {
     expect_true(fw.dispatch_rpc(req).status == StatusCode::SENSOR_FAULT, "magnetic saturation rejected");
 }
 
+bool g_host_abort_flag = false;
+bool host_abort_predicate() noexcept { return g_host_abort_flag; }
+
+void test_mid_move_usb_stop_abort() {
+    FirmwareController fw{};
+    fw.init();
+    fw.motion().set_abort_check(&host_abort_predicate);
+    g_host_abort_flag = false;
+
+    RpcRequest req{};
+    req.seq_id = 1;
+    req.cmd = CommandType::HOME;
+    expect_true(fw.dispatch_rpc(req).status == StatusCode::OK, "home before mid-move abort");
+
+    req.seq_id = 2;
+    req.cmd = CommandType::SET_LED;
+    req.led_brightness = 200;
+    req.led_cross_pol = true;
+    expect_true(fw.dispatch_rpc(req).status == StatusCode::OK, "led on before mid-move abort");
+
+    g_host_abort_flag = true;
+    req.seq_id = 3;
+    req.cmd = CommandType::MOVE_Z;
+    req.target_mm = 110.0f;
+    const auto resp = fw.dispatch_rpc(req);
+    expect_true(resp.status == StatusCode::EMERGENCY_STOP,
+                "mid-move abort returns EMERGENCY_STOP");
+    expect_true(resp.state == SystemState::FAULT, "mid-move abort enters FAULT");
+    expect_true(!fw.motion().steppers_enabled(), "mid-move abort disables steppers");
+    expect_true(!fw.motion().is_homed(), "mid-move abort clears is_homed");
+    expect_true(fw.sensors().led_brightness() == 0, "mid-move abort turns off LED");
+    expect_near(fw.motion().z_mm(), 0.0f, 1e-4f, "mid-move abort does not claim target reached");
+
+    // Also verify HOME itself honors abort_check
+    req.seq_id = 4;
+    req.cmd = CommandType::HOME;
+    const auto home_abort = fw.dispatch_rpc(req);
+    expect_true(home_abort.status == StatusCode::EMERGENCY_STOP &&
+                    home_abort.state == SystemState::FAULT &&
+                    !fw.motion().is_homed(),
+                "mid-homing abort returns EMERGENCY_STOP and stays unhomed");
+
+    g_host_abort_flag = false;
+    fw.motion().set_abort_check(nullptr);
+}
+
 }  // namespace
 
 int main() {
@@ -616,6 +662,7 @@ int main() {
     test_firmware_controller_rpc_and_ndjson();
     test_invalid_commands_are_inert();
     test_sensor_faults();
+    test_mid_move_usb_stop_abort();
 
     std::cout << "BaryTwin ESP32-S3 Firmware Host Tests: "
               << (g_tests_run - g_tests_failed) << "/" << g_tests_run << " passed";

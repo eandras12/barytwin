@@ -12,8 +12,8 @@ tags: [twinforge, moc, hub, status]
 **Spiral 6 – hardver nélküli ellenőrzés.** A BaryTwin V1.6 prototípus. Az aktuális szerződést a `docs/specs/spiral-6-evidence-audit.md`, az indítást és az eredmények jelentését a `README.md` rögzíti. A korábbi naplók és tervdokumentumok a saját dátumuk szerinti állapotot írják le.
 
 - A szoftver elkülöníti a szimulált, a protokollszimulátoros és az eszközről érkező adatokat. A geometria, az optikai képsor és a súrlódás soros módban is szintetikus. Megfordítási mérés nélkül a súlypont becslés marad.
-- A koordinátori futásban 130 Python-teszt, 19 frontendteszt, 282 natív firmware-ellenőrzés és 22 szimulált Arduino-ellenőrzés sikerült. Az ESP32-S3 célfordítás, a böngészős próba és a CAD-visszaolvasás részletei a [[2026-12-22-devlog]] oldalon találhatók.
-- **A gyártás és a motoros próba nyitott.** A középen áthaladó billentőtengely metszi a forgatómotor névleges testét. Az osztott tengely rögzítése, a befogó, a tápellátás és a független leállítás ellenőrzendő. Az USB STOP futó parancsot nem szakít meg. A fizikai pontosságot még nem mértük.
+- A koordinátori futásban 130 Python-teszt, 19 frontendteszt, **291 natív firmware-ellenőrzés** és **25 szimulált Arduino-ellenőrzés** sikerült (mozgás közbeni USB `STOP` megszakítással, amely 32 lépésen / `< 8 ms`-on belül leállítja a motorokat és a LED-et). Az ESP32-S3 célfordítás, a böngészős próba és a CAD-visszaolvasás részletei a [[2026-12-22-devlog]] oldalon találhatók.
+- **Mechanika gyártásra kész, fizikai bench próba nyitott.** Az átmenő billentőtengely kiváltva két osztott `Ø8 mm` tengelycsonkra (`-Y`: `35 mm`, `+Y`: `50 mm`) + lépcsős `608ZZ` csapágyfészekre a `01b` tornyokban (`cad/verify_exports.py --rebuild`: `0.0 mm³` ütközés a motorral, csapágyakkal és koplanáris `60T`/`20T` GT2 szíjtárcsákkal!). A valós fizikai pontosság, `HX711` kalibrációs tényező és okostelefonos fotogrammetria (V1.7) az első összeépítés után mérendő.
 
 ## Vault Térkép
 
