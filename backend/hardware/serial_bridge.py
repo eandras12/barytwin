@@ -557,6 +557,8 @@ class SerialHardwareBridge:
         self._seq_lock = threading.Lock()
         self._seq_id = 0
         self._last_sensor_ms: int | None = None
+        self._inflight_written = False
+        self._cancel_before_write = False
 
     @property
     def is_open(self) -> bool:
@@ -629,23 +631,41 @@ class SerialHardwareBridge:
         with self._lock:
             if not self._transport.is_open:
                 raise SerialRpcError("Cannot send RPC: serial transport is closed.")
-            seq_id = self._next_seq_id()
 
-            frame_dict: Dict[str, Any] = {"seq": seq_id, "cmd": cmd}
-            frame_dict.update(payload_fields)
+            # Validate payload before entering _write_lock; allocate seq_id and write
+            # atomically inside _write_lock so a concurrent out-of-band STOP can NEVER
+            # overtake an un-written command (e.g. HOME) and let it run after STOP!
             try:
-                line = json.dumps(frame_dict, separators=(",", ":"), allow_nan=False)
+                json.dumps(payload_fields, separators=(",", ":"), allow_nan=False)
             except ValueError as exc:
                 raise SerialRpcError("Non-finite command value.", status_code="INVALID_COMMAND") from exc
-            if len(line.encode("utf-8")) + 1 > MAX_FRAME_BYTES:
-                raise SerialRpcError(
-                    f"Outbound NDJSON frame exceeds {MAX_FRAME_BYTES} bytes.",
-                    seq_id=seq_id,
-                )
 
             with self._write_lock:
+                if self._cancel_before_write:
+                    self._cancel_before_write = False
+                    raise SerialRpcError(
+                        "RPC cancelled before transmission by concurrent STOP.",
+                        status_code="EMERGENCY_STOP",
+                    )
+                if not self._transport.is_open:
+                    raise SerialRpcError("Cannot send RPC: serial transport is closed.")
+                seq_id = self._next_seq_id()
+                frame_dict: Dict[str, Any] = {"seq": seq_id, "cmd": cmd}
+                frame_dict.update(payload_fields)
+                line = json.dumps(frame_dict, separators=(",", ":"), allow_nan=False)
+                if len(line.encode("utf-8")) + 1 > MAX_FRAME_BYTES:
+                    raise SerialRpcError(
+                        f"Outbound NDJSON frame exceeds {MAX_FRAME_BYTES} bytes.",
+                        seq_id=seq_id,
+                    )
                 self._transport.write_line(line)
-            return self._read_and_parse_reply(cmd, seq_id)
+                self._inflight_written = True
+
+            try:
+                return self._read_and_parse_reply(cmd, seq_id)
+            finally:
+                with self._write_lock:
+                    self._inflight_written = False
 
     def home(self) -> SerialRpcResponse:
         return self._send_rpc("HOME")
@@ -684,20 +704,26 @@ class SerialHardwareBridge:
         )
 
     def stop(self) -> SerialRpcResponse:
-        # If idle, use the normal serialized path. If another RPC is blocked in
-        # read_line() (e.g. a multi-second MOVE_*), write STOP immediately out-of-band
-        # under _write_lock so the ESP32-S3 aborts mid-move without waiting for _lock!
+        # If idle, use the normal serialized path. If another RPC holds _lock,
+        # coordinate atomically under _write_lock:
+        # - If the in-flight RPC has NOT written yet, set _cancel_before_write=True
+        #   so it aborts without ever transmitting (preventing HOME after STOP!).
+        # - If it HAS already written, transmit STOP immediately so ESP32 aborts mid-move.
         if self._lock.acquire(blocking=False):
             self._lock.release()
             return self._send_rpc("STOP")
 
-        stop_seq = self._next_seq_id()
-        line = json.dumps({"seq": stop_seq, "cmd": "STOP"}, separators=(",", ":"))
         with self._write_lock:
             if not self._transport.is_open:
                 raise SerialRpcError("Cannot send RPC: serial transport is closed.")
+            if not self._inflight_written:
+                self._cancel_before_write = True
+            stop_seq = self._next_seq_id()
+            line = json.dumps({"seq": stop_seq, "cmd": "STOP"}, separators=(",", ":"))
             self._transport.write_line(line)
         with self._lock:
+            with self._write_lock:
+                self._cancel_before_write = False
             if not self._transport.is_open:
                 raise SerialRpcError("Cannot read STOP reply: serial transport is closed.")
             return self._read_and_parse_reply("STOP", stop_seq)

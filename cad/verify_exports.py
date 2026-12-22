@@ -103,26 +103,27 @@ def inspect_set(root: Path, *, include_previews: bool):
     # -Y stub: 45 mm (Y in [-123.0, -78.0]); +Y stub: 54 mm (Y in [+78.0, +132.0])
     stub_neg = cad.Pos(0, -100.5, pivot_z) * cad.Rot(90, 0, 0) * cad.Cylinder(4, 45)
     stub_pos = cad.Pos(0, 105.0, pivot_z) * cad.Rot(90, 0, 0) * cad.Cylinder(4, 54)
-    # 608ZZ bearings (Ø22 x 7 mm) seated against exact 7.50 mm stepped shoulders at EXACT pivot_z (0.00 mm coaxial!)
-    bearing_pos = cad.Pos(0, 107.25, pivot_z) * cad.Rot(90, 0, 0) * cad.Cylinder(11.0, 7.0)
-    bearing_neg = cad.Pos(0, -100.75, pivot_z) * cad.Rot(90, 0, 0) * cad.Cylinder(11.0, 7.0)
+    # 608ZZ bearings (Ø22 x 7 mm outer, Ø8 mm bore) seated against exact 7.50 mm stepped shoulders at EXACT pivot_z
+    bearing_pos = cad.Pos(0, 107.25, pivot_z) * cad.Rot(90, 0, 0) * (cad.Cylinder(11.0, 7.0) - cad.Cylinder(4.0, 7.0))
+    bearing_neg = cad.Pos(0, -100.75, pivot_z) * cad.Rot(90, 0, 0) * (cad.Cylinder(11.0, 7.0) - cad.Cylinder(4.0, 7.0))
     # Verify exact 7.50 mm bearing seat depth in 01b_trunnion_post (pocket Y_local in [-0.50, +7.00])
     post_pos_part = [p for p in assembly.children if p.label == "01b_trunnion_post" and p.bounding_box().center().Y > 0][0]
     probe_inside_seat = cad.Pos(0, 103.75, pivot_z) * cad.Rot(90, 0, 0) * cad.Cylinder(10.5, 0.2)
     probe_into_shoulder = cad.Pos(0, 103.30, pivot_z) * cad.Rot(90, 0, 0) * cad.Cylinder(10.5, 0.2)
     check((probe_inside_seat & post_pos_part).volume < 1e-5, "608ZZ seat shallower than 7.50 mm")
     check((probe_into_shoulder & post_pos_part).volume > 10.0, "608ZZ seat deeper than 7.50 mm (missing shoulder)")
-    # -Y Ø16 x 8 mm shaft collar (Y in [-120.5, -112.5], 1.5 mm clear of -Y post at -111.0)
-    collar_neg = cad.Pos(0, -116.5, pivot_z) * cad.Rot(90, 0, 0) * cad.Cylinder(8.0, 8.0)
-    # +Y 60T GT2 pulley (Ø40 x 17 mm, Y in [116.0, 133.0]: 9 mm belt track [116, 125] + 8 mm outward boss [125, 133])
-    # and 20T GT2 pulley (Ø16 x 16 mm, Y in [116.0, 132.0]: 9 mm belt track [116, 125] + 7 mm motor-side boss [125, 132])
-    # -> EXACT 0.00 mm shared GT2 belt centerline at Y = +120.50 mm!
-    pulley_60t = cad.Pos(0, 124.5, pivot_z) * cad.Rot(90, 0, 0) * cad.Cylinder(20.0, 17.0)
-    pulley_20t = cad.Pos(55.0, 124.0, 72.0) * cad.Rot(90, 0, 0) * cad.Cylinder(8.0, 16.0)
-    belt_plane_60t_y = 116.0 + 4.5
-    belt_plane_20t_y = 116.0 + 4.5
-    check(abs(belt_plane_60t_y - belt_plane_20t_y) < 1e-6, "60T and 20T GT2 belt planes misaligned")
-    check(abs(belt_plane_60t_y - manifest["metrology"]["gt2_belt_plane_y_mm"]) < 1e-6, "Manifest belt plane mismatch")
+    # -Y Ø16 x 8 mm shaft collar (Ø8 mm bore, Y in [-120.5, -112.5], 1.5 mm clear of -Y post at -111.0)
+    collar_neg = cad.Pos(0, -116.5, pivot_z) * cad.Rot(90, 0, 0) * (cad.Cylinder(8.0, 8.0) - cad.Cylinder(4.0, 8.0))
+    # +Y 60T GT2 pulley (Ø40 x 17 mm, Ø8 mm bore, Y in [116.0, 133.0]: 9 mm belt track [116, 125] + 8 mm outward boss)
+    # and 20T GT2 pulley (Ø16 x 16 mm, Ø5 mm bore, Y in [116.0, 132.0]: 9 mm belt track [116, 125] + 7 mm motor-side boss)
+    pulley_60t = cad.Pos(0, 124.5, pivot_z) * cad.Rot(90, 0, 0) * (cad.Cylinder(20.0, 17.0) - cad.Cylinder(4.0, 17.0))
+    pulley_20t = cad.Pos(55.0, 124.0, 72.0) * cad.Rot(90, 0, 0) * (cad.Cylinder(8.0, 16.0) - cad.Cylinder(2.5, 16.0))
+
+    # Derive actual belt groove centerlines directly from the pulley solids (zero hardcoded duplicate constants!)
+    belt_plane_60t_y = pulley_60t.bounding_box().min.Y + 4.5
+    belt_plane_20t_y = pulley_20t.bounding_box().min.Y + 4.5
+    check(abs(belt_plane_60t_y - belt_plane_20t_y) < 0.01, f"60T ({belt_plane_60t_y:.2f}) and 20T ({belt_plane_20t_y:.2f}) belt planes misaligned")
+    check(abs(belt_plane_60t_y - manifest["metrology"]["gt2_belt_plane_y_mm"]) < 0.01, "Manifest belt plane mismatch")
 
     for label, env in [
         ("stub_neg_45mm", stub_neg),
@@ -138,20 +139,28 @@ def inspect_set(root: Path, *, include_previews: bool):
             check((env & part).volume < 1e-5, f"COTS clash ({label} vs {part.label})")
     check((pulley_60t & pulley_20t).volume < 1e-5, "60T and 20T pulleys clash")
 
-    # Positive mechanical engagement checks (rejects disconnected/shifted stub shafts!)
-    def span_overlap_y(a, b) -> float:
-        ba, bb = a.bounding_box(), b.bounding_box()
-        return max(0.0, min(ba.max.Y, bb.max.Y) - max(ba.min.Y, bb.min.Y))
+    # True 3D coaxiality + bore-clearance + volumetric engagement checks (catches 0.1 mm X/Z, 16 mm Y, pulley & collar shifts!)
+    def verify_coaxial_engagement(shaft, target, label: str, min_y_mm: float, axis_x: float = 0.0, axis_z: float = pivot_z) -> None:
+        sc, tc = shaft.bounding_box().center(), target.bounding_box().center()
+        check(np.hypot(sc.X - axis_x, sc.Z - axis_z) < 0.01, f"{label}: shaft off-axis in X/Z ({sc.X:.3f}, {sc.Z:.3f})")
+        check(np.hypot(tc.X - axis_x, tc.Z - axis_z) < 0.01, f"{label}: target off-axis in X/Z ({tc.X:.3f}, {tc.Z:.3f})")
+        check((shaft & target).volume < 1e-5, f"{label}: shaft interferes with target bore wall")
+        ba, bb = shaft.bounding_box(), target.bounding_box()
+        y_overlap = max(0.0, min(ba.max.Y, bb.max.Y) - max(ba.min.Y, bb.min.Y))
+        check(y_overlap >= min_y_mm - 1e-4, f"{label}: insufficient axial engagement ({y_overlap:.2f} < {min_y_mm:.2f} mm)")
 
-    cradle_ear_pos = cad.Pos(0, 88.0, pivot_z) * cad.Box(32.0, 10.0, 24.0)
-    cradle_ear_neg = cad.Pos(0, -88.0, pivot_z) * cad.Box(32.0, 10.0, 24.0)
-    check(span_overlap_y(stub_neg, cradle_ear_neg) >= 10.0, "-Y stub does not fully engage cradle ear")
-    check(span_overlap_y(stub_neg, bearing_neg) >= 7.0, "-Y stub does not fully engage 608ZZ bearing")
-    check(span_overlap_y(stub_neg, collar_neg) >= 8.0, "-Y stub does not fully engage shaft collar")
-    check(span_overlap_y(stub_pos, cradle_ear_pos) >= 10.0, "+Y stub does not fully engage cradle ear")
-    check(span_overlap_y(stub_pos, bearing_pos) >= 7.0, "+Y stub does not fully engage 608ZZ bearing")
-    check(span_overlap_y(stub_pos, pulley_60t) >= 15.0, "+Y stub does not fully engage 60T pulley hub")
-    print("Split Ø8 mm stubs (45/54 mm), exact 7.50 mm coaxial 608ZZ seats, Ø16x8 collar, coplanar 60T/20T (Y=120.5 mm): 0.0 mm³ clash + full engagement PASS.")
+    cradle_ear_pos = cad.Pos(0, 88.0, pivot_z) * cad.Box(32.0, 10.0, 24.0) - (cad.Pos(0, 88.0, pivot_z) * cad.Rot(90, 0, 0) * cad.Cylinder(4.125, 12.0))
+    cradle_ear_neg = cad.Pos(0, -88.0, pivot_z) * cad.Box(32.0, 10.0, 24.0) - (cad.Pos(0, -88.0, pivot_z) * cad.Rot(90, 0, 0) * cad.Cylinder(4.125, 12.0))
+    verify_coaxial_engagement(stub_neg, cradle_ear_neg, "-Y stub vs cradle ear", 10.0)
+    verify_coaxial_engagement(stub_neg, bearing_neg, "-Y stub vs 608ZZ bearing", 7.0)
+    verify_coaxial_engagement(stub_neg, collar_neg, "-Y stub vs shaft collar", 8.0)
+    verify_coaxial_engagement(stub_pos, cradle_ear_pos, "+Y stub vs cradle ear", 10.0)
+    verify_coaxial_engagement(stub_pos, bearing_pos, "+Y stub vs 608ZZ bearing", 7.0)
+    verify_coaxial_engagement(stub_pos, pulley_60t, "+Y stub vs 60T pulley", 15.0)
+    # Also verify 20T pulley is coaxial with 01c tilt motor shaft axis (X = 55.0, Z = 72.0)
+    p20c = pulley_20t.bounding_box().center()
+    check(np.hypot(p20c.X - 55.0, p20c.Z - 72.0) < 0.01, f"20T pulley off motor axis ({p20c.X:.3f}, {p20c.Z:.3f})")
+    print("Split Ø8 mm stubs (45/54 mm), exact 7.50 mm coaxial 608ZZ seats, Ø16x8 collar, coplanar 60T/20T (Y=120.5 mm): 0.0 mm³ clash + 3D coaxial engagement PASS.")
     cap_floor = by_name["06c_z_top_cap"].bounding_box().min.Z
     carriage = by_name["06b_mag_carriage"]
     home_bottom = 88.0

@@ -222,3 +222,82 @@ def test_serial_bridge_stop_bypasses_inflight_move_lock():
     assert move_result["resp"].status == "EMERGENCY_STOP"
     assert stop_resp.status == "EMERGENCY_STOP"
     assert stop_resp.seq_id != move_result["resp"].seq_id
+
+
+def test_stop_before_unwritten_home_never_transmits_home(firmware_binary):
+    """Forced-timing race: STOP arriving while HOME holds _lock before _write_lock must cancel HOME."""
+    import json
+    import threading
+    import time
+    from backend.hardware.serial_bridge import SerialRpcError
+
+    proc = FirmwareProcess(firmware_binary)
+    sent_cmds: list[str] = []
+    orig_write = proc.write_line
+
+    def tracking_write(line: str) -> None:
+        if line.startswith("{"):
+            sent_cmds.append(json.loads(line)["cmd"])
+        orig_write(line)
+
+    proc.write_line = tracking_write  # type: ignore[method-assign]
+    bridge = SerialHardwareBridge(proc, timeout_s=2.0)
+
+    home_entered_lock = threading.Event()
+    release_home = threading.Event()
+    orig_lock = bridge._lock
+
+    class PausingLock:
+        def acquire(self, blocking: bool = True, timeout: float = -1):
+            return orig_lock.acquire(blocking, timeout)
+
+        def release(self) -> None:
+            orig_lock.release()
+
+        def __enter__(self):
+            orig_lock.acquire()
+            if not home_entered_lock.is_set():
+                home_entered_lock.set()
+                release_home.wait(timeout=2.0)
+            return self
+
+        def __exit__(self, *exc):
+            orig_lock.release()
+
+    bridge._lock = PausingLock()  # type: ignore[assignment]
+    home_exc: list[BaseException] = []
+
+    def run_home() -> None:
+        try:
+            bridge.home()
+        except BaseException as exc:  # noqa: BLE001
+            home_exc.append(exc)
+
+    try:
+        t = threading.Thread(target=run_home)
+        t.start()
+        assert home_entered_lock.wait(timeout=2.0)
+        stop_resp_holder: list[object] = []
+
+        def run_stop() -> None:
+            stop_resp_holder.append(bridge.stop())
+
+        ts = threading.Thread(target=run_stop)
+        ts.start()
+        # Wait until STOP has written to the wire and latched _cancel_before_write
+        deadline = time.monotonic() + 2.0
+        while "STOP" not in sent_cmds and time.monotonic() < deadline:
+            time.sleep(0.002)
+        assert sent_cmds == ["STOP"], f"Expected STOP on wire first, got {sent_cmds}"
+        release_home.set()
+        t.join(timeout=2.0)
+        ts.join(timeout=2.0)
+        assert not t.is_alive() and not ts.is_alive()
+        assert len(home_exc) == 1 and isinstance(home_exc[0], SerialRpcError)
+        assert home_exc[0].status_code == "EMERGENCY_STOP"
+        assert sent_cmds == ["STOP"], f"Stale HOME must NEVER be written after STOP! got {sent_cmds}"
+        assert stop_resp_holder[0].status == "EMERGENCY_STOP"  # type: ignore[attr-defined]
+        # Verify firmware remains in FAULT / NOT_HOMED (motors did NOT re-enable!)
+        assert bridge.move_z(10.0).status == "NOT_HOMED"
+    finally:
+        bridge.close()

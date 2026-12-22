@@ -94,7 +94,7 @@ Két dolgot vágunk ki lézerrel, mindkettőnél **1. KÉK réteg (`CUT_INNER`) 
 ### 1. Lépés: Alaplap (`01a_base_deck_laser`) + Csapágytornyok (`01b`) + Motortartó (`01c`) + Elektronika-tálca (`01d`)
 1. Csavarozd fel a **2 db `01b_trunnion_post`** csapágytornyot, a **`01c_tilt_motor_bracket`** billentő motortartót (`+X/+Y` sarok) és a **`01d_electronics_tray`** tálcát (`-X/-Y` sarok, 90°-kal elforgatva!) az `5 mm`-es lézervágott alaplapra `M4×16 mm` csavarokkal + anyákkal.
 2. Nyomj be **2 db `608ZZ` csapágyat** a két `01b` csapágytorony lépcsős **`Ø22.25 × 7.5 mm`-es csapágyfészkébe** (a `Ø16.0 mm`-es belső váll ütközésig megtámasztja a csapágy külső gyűrűjét!).
-3. Csavarozd fel a **Billentő NEMA17 motort** a `01c` motortartóra **4 db `M3×10 mm`** csavarral úgy, hogy a **motor teste KIFELÉ (`+Y`), a tengelye pedig BEFELÉ (`-Y`, a `60T` szíjtárcsa síkjába)** mutasson!
+3. Csavarozd fel a **Billentő NEMA17 motort** a `10 mm` vastag `01c` motortartóra **4 db `M3×14 mm`** csavarral (`4 mm` menethossz a motorban!) úgy, hogy a **motor teste KIFELÉ (`+Y`), a tengelye pedig BEFELÉ (`-Y`, a `60T` szíjtárcsa síkjába)** mutasson!
 4. Csavarozd fel a **Billentés Home végálláskapcsolót** (`2× M3`, `9.5 mm` osztás) a **`-Y` oldali `01b_trunnion_post` csapágytorony belső oldalán lévő két integrált `M3` furatra** (`Z = 61.5 mm` — közvetlenül a billentő bölcső `-X` pereme alatt, így pontosan `0°`-nál kattan be!), majd alul a 4 sarokba tekerj `M4` gumilábakat.
 - [ ] **Ellenőrzés:** A két `608ZZ` csapágy stabilan ül, nem esik ki, és a belső gyűrűje szabadon forog.
 
