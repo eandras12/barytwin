@@ -142,12 +142,12 @@ int main() {
     led_req.led_cross_pol = true;
     check(fw.dispatch_rpc(led_req).status == StatusCode::OK, "turn LED on before mid-move STOP");
     fw.motion().set_abort_check(&simulated_usb_stop_abort);
-    abort_after_z_steps = 32;
+    abort_after_z_steps = 5;
     const auto stop_resp = request(CommandType::MOVE_Z, 110);
     check(stop_resp.status == StatusCode::EMERGENCY_STOP &&
           fw.state() == SystemState::FAULT && !fw.motion().steppers_enabled() &&
           !fw.motion().is_homed() && fw.sensors().led_brightness() == 0 &&
-          z_steps == 32, "mid-move USB STOP halts 44000-step Z move at step 32");
+          z_steps == 5, "mid-move USB STOP halts 44000-step Z move on 1-step boundary (step 5)");
     abort_after_z_steps = -1;
     fw.motion().set_abort_check(nullptr);
     std::cout << checks << " simulated Arduino I/O checks passed\n";

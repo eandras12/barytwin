@@ -1,14 +1,12 @@
 # BaryTwin — Részletes, Laikusbarát 3D Nyomtatási, Lézervágási & Összeszerelési Útmutató
 
-## Gyártás előtti nyitott kérdések
+## Mechanikai illesztés & gyártás előtti összefoglaló
 
-**Az összeállítás még nem kapott gyártási jóváhagyást.** A STEP csak a saját tervezésű darabokat tartalmazza. A `cad/verify_exports.py` ellenőrzésében a korábban előírt, középen végigfutó Ø8 × 250 mm tengely és a forgatómotor 42,3 × 42,3 × 40 mm-es befoglaló teste 2126,2 mm³-en átfedi egymást. Az átmenő tengelyes szerelést elvetettük. Két külön, 42 mm hosszú próbatest a névleges modellben elfér. A tényleges méreteket a csapágy, az axiális rögzítés, a szíjtárcsa és a mérőcellák együttes illesztése után lehet véglegesíteni.
+- **Osztott billentő-tengelycsonkok:** A korábbi, középen átmenő `Ø8 × 250 mm` tengely (`2126,2 mm³` ütközés a forgató NEMA17 motorral) elvetve. Helyette **két osztott `Ø8 mm` tengelycsonk** kerül beépítésre (`-Y` oldal: **`45 mm`**, `Ø16×8 mm` külső tengelygyűrűvel; `+Y` hajtó oldal: **`54 mm`**, koplanáris `60T`/`20T` GT2 szíjsík **`Y = +120,5 mm`**-en `0,00 mm` eltéréssel), a `01b` tornyokban pontosan **`7,50 mm`** mély lépcsős `608ZZ` csapágyfészekkel (`0,00 mm` egytengelyűség, `cad/verify_exports.py --rebuild`: `0,0 mm³` ütközés + teljes mechanikai felfekvés igazolt).
+- **Z-sín & billentési tartomány:** A felső záróelem alja `247,0 mm`, a kocsi névleges felső síkja alaphelyzetben `114,0 mm` (`133,0 mm` érintkezésig → **`120 mm`** szoftveres felső határ). A kocsi és négy billenő elem `0–40°` között `2°`-os lépésekben, `100 / 106,9 / 120 mm` parkolásnál `0` ütközéssel ellenőrzött. A szerelési STL-ben csak a `01a` alaplap van `0,5 mm`-rel lejjebb tolva a vízzáró háló miatt, a felső szerkezet (`01b`–`07`) a valódi fizikai `Z` koordinátán ül.
+- **Szeletelő & lézer:** A nyomtatási idő, az anyagigény és a támaszok előzetes becslések — a CraftWare szeletelőben ellenőrizd! Tíz különböző nyomtatott forma összesen **11 darabot** jelent a két torony miatt. Az R12 DXF megnyitásakor állítsd milliméterre az egységet, majd ellenőrizd a `330 × 300 mm`-es külső méretet és a `Ø150 mm`-es korongot.
 
-A felső záróelem alja 247,5 mm, a kocsi névleges felső síkja alaphelyzetben 114 mm. Az érintkezésig számolt 133,5 mm-nél kisebb, 120 mm-es szoftveres határt használunk. A kocsi és négy billenő elem vizsgálata 0–40° között 2°-os lépésekben, 100 / 106,9 / 120 mm parkolásnál történt. A kábelezés, a rögzítők és a tárgy nincsenek benne. A szerelési modellben a talpak alatt 0,5 mm, a betét alatt 0,1 mm megjelenítési rés van. A névleges mérési eltolásokat a megépített szerkezeten kell ellenőrizni.
-
-A nyomtatási idő, az anyagigény és a támaszok előzetes becslések. Tíz különböző nyomtatott forma összesen **11 darabot** jelent a két torony miatt. Az R12 DXF megnyitásakor állítsd milliméterre az egységet, majd ellenőrizd a 330 × 300 mm-es külső méretet és a 150 mm-es korongot.
-
-## 0. Fájlok az illesztés véglegesítése után
+## 0. Fájlok a pendrive-ra (Mobilis FabLab)
 
 Másold fel egy **üres vagy tiszta pendrive-ra** a repó `cad/exports/` mappájából az alábbi fájlokat:
 
@@ -102,9 +100,10 @@ Két dolgot vágunk ki lézerrel, mindkettőnél **1. KÉK réteg (`CUT_INNER`) 
 
 ### 2. Lépés: Billentő Bölcső (`02_tilt_cradle`), GT2 3:1 Hajtás & IMU beszerelése
 1. Helyezd a **LSM6DSO** (vagy **MPU6050**) gyorsulásmérő modult laposan a bölcső `-X/-Y` sarkában lévő `26×26 mm`-es zsebbe. **KRITIKUS IRÁNYÍTÁS (előjel!):** a NYÁK-ra szitázott **`+X` nyíl a `-X` oldal (a Z-torony, azaz a „felfelé emelkedő” oldal) felé**, a **`+Z` tengely pedig FELFELÉ** nézzen! Így `+30°`-os billentésnél valóban `+30.0°`-ot mér (nem `-30°`-ot!). Rögzítsd `M3` csavarral vagy kétoldalas szivacsos ragasztóval, hogy ne billegjen.
-2. **Osztott billentő-tengelycsonkok (NEM átmenő rúd!):** A 3. `Ø8 mm × 250 mm`-es acélrúdból vágj le Dremellel két rövid tengelycsonkot (**`-Y` oldal: `35 mm`**, **`+Y` hajtó oldal: `50 mm`**) — így a két csonk **`+56.8 mm`-rel szabadon elkerüli** a középső forgató NEMA17 motort (`0.0 mm³` ütközés!).
+2. **Osztott billentő-tengelycsonkok (NEM átmenő rúd!):** A 3. `Ø8 mm × 250 mm`-es acélrúdból vágj le Dremellel két rövid tengelycsonkot (**`-Y` oldal: `45 mm`**, **`+Y` hajtó oldal: `54 mm`**) — így a két csonk **`+56.8 mm`-rel szabadon elkerüli** a középső forgató NEMA17 motort (`0.0 mm³` ütközés!).
    - Tegyél `2-2 db` szabványos `M8` alátétet (`~3.2 mm`) a `02` bölcsőfül és a `01b` torony belső oldala közé, dugd be mindkét tengelycsonkot a `608ZZ` csapágyon át a `02` bölcsőfülbe, reszelj egy kis lapolást a csonkokra a csavar alá, és rögzítsd felülről **2 db `M3×12 mm` rögzítőcsavarral**!
-   - A `-Y` tengelycsonk külső végére tegyél egy `Ø8 mm` tengelygyűrűt (shaft collar), a `+Y` (`50 mm`-es) tengelycsonk külső végére pedig csavarozd fel a **`60T` (`Ø8 mm` furat) GT2 szíjtárcsát** (`Y = +112..129 mm`, egy síkban a `01c` motortartó **`20T` (`Ø5 mm` furat)** szíjtárcsájával!), majd fűzd rá a **`GT2-200mm`** zárt szíjat (`58.52 mm` tengelytáv!).
+   - A `-Y` (`45 mm`-es) tengelycsonk `12 mm`-rel kinyúló külső végére tegyél egy szabványos **`Ø16 × 8 mm` (`Ø8 mm` furat) tengelygyűrűt (shaft collar)** (`1.5 mm` távtartással a `01b` toronytól).
+   - A `+Y` (`54 mm`-es) tengelycsonk külső végére tegyél egy **`5 mm`-es `M8` távtartót**, majd csavarozd fel a **`60T` (`Ø8 mm` furat) GT2 szíjtárcsát** (`Y = +116..133 mm`, aggyal kifelé `+Y` irányba — így a szíjfutási síkja pontosan **`Y = +120.50 mm`**, `0.00 mm` eltéréssel a `01c` motortartó **`20T` (`Ø5 mm` furat)** szíjtárcsájával!), majd fűzd rá a **`GT2-200mm`** zárt szíjat (`58.52 mm` tengelytáv!).
 - [ ] **Ellenőrzés:** A bölcső simán, akadás nélkül tud billenni $0^\circ$ és $40^\circ$ között (`+15 mm` légrés marad az alaplap fölött teljes `40°`-nál is!), és $0^\circ$-nál pontosan megnyomja a billentés végálláskapcsolót!
 
 ### 3. Lépés: 3× Álló, Tangenciális YZC-131 Mérőcella (`02` → `03`) & Szabadon Forgó Asztal (`04`)

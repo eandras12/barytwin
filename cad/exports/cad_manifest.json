@@ -23,7 +23,7 @@
       26.0,
       105.0
     ],
-    "volume_cm3": 66.8,
+    "volume_cm3": 66.85,
     "watertight": true,
     "step": "cad/exports/01b_trunnion_post.step",
     "stl": "cad/exports/01b_trunnion_post.stl",
@@ -198,8 +198,9 @@
     "mag_sensor_azimuth_deg": 180.0,
     "z_home_offset_mm": 36.9,
     "trunnion_axis_z_mm": 92.0,
-    "trunnion_stub_neg_len_mm": 35.0,
-    "trunnion_stub_pos_len_mm": 50.0,
+    "trunnion_stub_neg_len_mm": 45.0,
+    "trunnion_stub_pos_len_mm": 54.0,
+    "gt2_belt_plane_y_mm": 120.5,
     "gt2_belt_center_distance_mm": 58.52
   }
 }

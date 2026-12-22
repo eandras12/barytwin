@@ -148,3 +148,77 @@ def test_api_with_native_firmware_and_independent_loads(native_rig):
     native_rig.write_line("@empty")
     assert client.post("/api/scan/run", json={"expected_mode": "serial"}).status_code == 503
     assert client.get("/api/twin/latest").status_code == 404
+
+
+def test_serial_bridge_stop_bypasses_inflight_move_lock():
+    """Concurrent STOP must write to the wire immediately while MOVE_Z is blocked in read_line()."""
+    import json
+    import threading
+    import time
+    from collections import deque
+
+    class BlockingMoveTransport:
+        def __init__(self) -> None:
+            self._open = True
+            self._move_started = threading.Event()
+            self._stop_arrived = threading.Event()
+            self._stop_sent_at: float | None = None
+            self._replies: deque[str] = deque()
+            self._move_seq: int | None = None
+
+        @property
+        def is_open(self) -> bool:
+            return self._open
+
+        def write_line(self, line: str) -> None:
+            req = json.loads(line)
+            if req["cmd"] == "MOVE_Z":
+                self._move_seq = req["seq"]
+                self._move_started.set()
+            elif req["cmd"] == "STOP":
+                self._stop_sent_at = time.monotonic()
+                snap = {
+                    "tilt_deg": 0.0, "rotation_deg": 0.0, "z_mm": 0.0,
+                    "load_cells_g": [0.0, 0.0, 0.0], "mag_uT": [0.0, 0.0, 0.0],
+                    "accel_mps2": [0.0, 0.0, 9.80665], "endstop_tilt_home": True,
+                    "endstop_z_home": True, "timestamp_ms": 100,
+                }
+                # Device aborts the in-flight MOVE_Z first, then replies to STOP
+                self._replies.append(json.dumps({
+                    "seq": self._move_seq, "status": "EMERGENCY_STOP",
+                    "state": "FAULT", "sensors": snap, "message": "aborted_by_usb_stop",
+                }))
+                self._replies.append(json.dumps({
+                    "seq": req["seq"], "status": "EMERGENCY_STOP",
+                    "state": "FAULT", "sensors": snap, "message": "steppers_disabled_rehome_required",
+                }))
+                self._stop_arrived.set()
+
+        def read_line(self, timeout_s: float) -> str:
+            if not self._replies:
+                assert self._stop_arrived.wait(timeout=min(timeout_s, 1.0)), "STOP was blocked by _lock!"
+            return self._replies.popleft()
+
+        def close(self) -> None:
+            self._open = False
+
+    transport = BlockingMoveTransport()
+    bridge = SerialHardwareBridge(transport=transport, timeout_s=1.0)
+    move_result = {}
+
+    def run_move() -> None:
+        move_result["resp"] = bridge.move_z(110.0)
+
+    t = threading.Thread(target=run_move)
+    t.start()
+    assert transport._move_started.wait(timeout=1.0)
+    t0 = time.monotonic()
+    stop_resp = bridge.stop()
+    t.join(timeout=1.0)
+
+    assert not t.is_alive()
+    assert transport._stop_sent_at is not None
+    assert (transport._stop_sent_at - t0) < 0.05, "STOP must hit the wire immediately (< 50 ms)"
+    assert move_result["resp"].status == "EMERGENCY_STOP"
+    assert stop_resp.status == "EMERGENCY_STOP"
+    assert stop_resp.seq_id != move_result["resp"].seq_id

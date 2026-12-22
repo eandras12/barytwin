@@ -553,6 +553,8 @@ class SerialHardwareBridge:
         self._transport = transport
         self._timeout_s = timeout_s
         self._lock = threading.Lock()
+        self._write_lock = threading.Lock()
+        self._seq_lock = threading.Lock()
         self._seq_id = 0
         self._last_sensor_ms: int | None = None
 
@@ -569,12 +571,65 @@ class SerialHardwareBridge:
         with self._lock:
             self._transport.close()
 
+    def _next_seq_id(self) -> int:
+        with self._seq_lock:
+            self._seq_id = self._seq_id % (2**32 - 1) + 1
+            return self._seq_id
+
+    def _read_and_parse_reply(self, cmd: str, seq_id: int) -> SerialRpcResponse:
+        effective_timeout_s = max(self._timeout_s, COMMAND_TIMEOUTS_S.get(cmd, self._timeout_s))
+        raw_reply = self._transport.read_line(timeout_s=effective_timeout_s)
+
+        try:
+            if len(raw_reply.encode("utf-8")) + 1 > MAX_FRAME_BYTES:
+                raise ValueError("Oversized NDJSON reply.")
+            data = json.loads(raw_reply, object_pairs_hook=_unique_object)
+        except (ValueError, RecursionError) as exc:
+            raise SerialRpcError(
+                f"Malformed JSON reply from ESP32-S3: {exc}",
+                status_code="INVALID_JSON",
+                seq_id=seq_id,
+            ) from exc
+
+        if not isinstance(data, dict):
+            raise SerialRpcError(
+                "Expected JSON object reply from ESP32-S3.",
+                status_code="INVALID_JSON",
+                seq_id=seq_id,
+            )
+
+        resp_seq = data.get("seq")
+        if type(resp_seq) is not int or resp_seq != seq_id:
+            raise SerialRpcError(
+                f"RPC seq_id mismatch: expected {seq_id}, got {resp_seq}.",
+                status_code="SEQ_MISMATCH",
+                seq_id=seq_id,
+            )
+        if not isinstance(data.get("status"), str) or not isinstance(data.get("state"), str):
+            raise SerialRpcError("Missing RPC status or state.", status_code="INVALID_JSON", seq_id=seq_id)
+        response = SerialRpcResponse(
+            seq_id=resp_seq,
+            status=data["status"],
+            state=data["state"],
+            sensors=SerialSensorSnapshot.from_dict(data.get("sensors")),
+            message=str(data.get("message", "")),
+        )
+        if response.ok and cmd in ("HOME", "READ_SENSORS"):
+            stamp = response.sensors.timestamp_ms
+            if self._last_sensor_ms is not None:
+                # The ESP32 firmware samples millis() before each sensor conversion.
+                elapsed = (stamp - self._last_sensor_ms) % 2**32
+                if elapsed == 0 or elapsed >= 2**31:
+                    self._last_sensor_ms = None
+                    raise SerialRpcError("Stale sensor frame or device restart.", status_code="SENSOR_FAULT")
+            self._last_sensor_ms = stamp
+        return response
+
     def _send_rpc(self, cmd: str, **payload_fields: Any) -> SerialRpcResponse:
         with self._lock:
             if not self._transport.is_open:
                 raise SerialRpcError("Cannot send RPC: serial transport is closed.")
-            self._seq_id = self._seq_id % (2**32 - 1) + 1
-            seq_id = self._seq_id
+            seq_id = self._next_seq_id()
 
             frame_dict: Dict[str, Any] = {"seq": seq_id, "cmd": cmd}
             frame_dict.update(payload_fields)
@@ -588,54 +643,9 @@ class SerialHardwareBridge:
                     seq_id=seq_id,
                 )
 
-            self._transport.write_line(line)
-            effective_timeout_s = max(self._timeout_s, COMMAND_TIMEOUTS_S.get(cmd, self._timeout_s))
-            raw_reply = self._transport.read_line(timeout_s=effective_timeout_s)
-
-            try:
-                if len(raw_reply.encode("utf-8")) + 1 > MAX_FRAME_BYTES:
-                    raise ValueError("Oversized NDJSON reply.")
-                data = json.loads(raw_reply, object_pairs_hook=_unique_object)
-            except (ValueError, RecursionError) as exc:
-                raise SerialRpcError(
-                    f"Malformed JSON reply from ESP32-S3: {exc}",
-                    status_code="INVALID_JSON",
-                    seq_id=seq_id,
-                ) from exc
-
-            if not isinstance(data, dict):
-                raise SerialRpcError(
-                    "Expected JSON object reply from ESP32-S3.",
-                    status_code="INVALID_JSON",
-                    seq_id=seq_id,
-                )
-
-            resp_seq = data.get("seq")
-            if type(resp_seq) is not int or resp_seq != seq_id:
-                raise SerialRpcError(
-                    f"RPC seq_id mismatch: expected {seq_id}, got {resp_seq}.",
-                    status_code="SEQ_MISMATCH",
-                    seq_id=seq_id,
-                )
-            if not isinstance(data.get("status"), str) or not isinstance(data.get("state"), str):
-                raise SerialRpcError("Missing RPC status or state.", status_code="INVALID_JSON", seq_id=seq_id)
-            response = SerialRpcResponse(
-                seq_id=resp_seq,
-                status=data["status"],
-                state=data["state"],
-                sensors=SerialSensorSnapshot.from_dict(data.get("sensors")),
-                message=str(data.get("message", "")),
-            )
-            if response.ok and cmd in ("HOME", "READ_SENSORS"):
-                stamp = response.sensors.timestamp_ms
-                if self._last_sensor_ms is not None:
-                    # The ESP32 firmware samples millis() before each sensor conversion.
-                    elapsed = (stamp - self._last_sensor_ms) % 2**32
-                    if elapsed == 0 or elapsed >= 2**31:
-                        self._last_sensor_ms = None
-                        raise SerialRpcError("Stale sensor frame or device restart.", status_code="SENSOR_FAULT")
-                self._last_sensor_ms = stamp
-            return response
+            with self._write_lock:
+                self._transport.write_line(line)
+            return self._read_and_parse_reply(cmd, seq_id)
 
     def home(self) -> SerialRpcResponse:
         return self._send_rpc("HOME")
@@ -674,7 +684,23 @@ class SerialHardwareBridge:
         )
 
     def stop(self) -> SerialRpcResponse:
-        return self._send_rpc("STOP")
+        # If idle, use the normal serialized path. If another RPC is blocked in
+        # read_line() (e.g. a multi-second MOVE_*), write STOP immediately out-of-band
+        # under _write_lock so the ESP32-S3 aborts mid-move without waiting for _lock!
+        if self._lock.acquire(blocking=False):
+            self._lock.release()
+            return self._send_rpc("STOP")
+
+        stop_seq = self._next_seq_id()
+        line = json.dumps({"seq": stop_seq, "cmd": "STOP"}, separators=(",", ":"))
+        with self._write_lock:
+            if not self._transport.is_open:
+                raise SerialRpcError("Cannot send RPC: serial transport is closed.")
+            self._transport.write_line(line)
+        with self._lock:
+            if not self._transport.is_open:
+                raise SerialRpcError("Cannot read STOP reply: serial transport is closed.")
+            return self._read_and_parse_reply("STOP", stop_seq)
 
 
 def list_serial_ports() -> List[SerialPortInfo]:

@@ -156,8 +156,8 @@ contract::StatusCode MotionController::execute_profile(uint8_t step_pin,
     };
     const uint32_t cruise_period_us = static_cast<uint32_t>(1000000.0f / peak_sps);
     for (int32_t i = 0; i < profile.total_steps; ++i) {
-        // Poll mid-move abort callback (e.g. incoming USB-CDC STOP) every 32 steps (< 8 ms).
-        if ((i & 0x1F) == 0 && abort_check_ != nullptr && abort_check_()) {
+        // Poll mid-move abort callback (e.g. incoming USB-CDC STOP) on every step for 1-step cutoff.
+        if (abort_check_ != nullptr && abort_check_()) {
             total_steps_executed_ += i;
             emergency_stop();
             return StatusCode::EMERGENCY_STOP;
@@ -224,7 +224,7 @@ contract::StatusCode MotionController::home_all(int32_t tilt_search_steps) noexc
     digitalWrite(Pinout::kStepperTiltDir, kLevelLow);
     int32_t tilt_steps = 0;
     while (digitalRead(Pinout::kEndstopTiltHome) != kLevelLow && tilt_steps < tilt_search_steps) {
-        if ((tilt_steps & 0x1F) == 0 && abort_check_ != nullptr && abort_check_()) {
+        if (abort_check_ != nullptr && abort_check_()) {
             emergency_stop();
             return StatusCode::EMERGENCY_STOP;
         }
@@ -247,7 +247,7 @@ contract::StatusCode MotionController::home_all(int32_t tilt_search_steps) noexc
     digitalWrite(Pinout::kStepperZDir, kLevelLow);
     int32_t z_steps = 0;
     while (!read_endstop_z_home() && read_endstop_tilt_home() && z_steps < kMaxZHomingSteps) {
-        if ((z_steps & 0x1F) == 0 && abort_check_ != nullptr && abort_check_()) {
+        if (abort_check_ != nullptr && abort_check_()) {
             emergency_stop();
             return StatusCode::EMERGENCY_STOP;
         }

@@ -9,9 +9,10 @@ Optimized specifically for Széchenyi István Egyetem — Mobilis FabLab rules &
     * 10 unique printed designs (11 pieces, including two posts)
 
 Nominal dimensions for the CAD model and serial defaults:
-- Nominal 0-40 deg tilt with split Ø8 mm trunnion stub shafts (35 mm on -Y, 50 mm on +Y drive side):
+- Nominal 0-40 deg tilt with split Ø8 mm trunnion stub shafts (45 mm on -Y with Ø16x8 mm collar, 54 mm on +Y drive side):
     * Clears central rotation NEMA17 by +56.8 mm on both sides (0.0 mm³ overlap; NO continuous 250 mm rod!).
-    * Stepped 608ZZ bearing seats (Ø22.25 x 7.5 mm pocket + Ø16.0 mm inner shoulder) in 01b_trunnion_post.
+    * Exact 7.50 mm stepped 608ZZ bearing seats (Ø22.25 x 7.50 mm pocket + Ø16.0 mm inner shoulder) in 01b_trunnion_post.
+    * Coplanar 60T/20T GT2 belt plane at Y = +120.50 mm (0.00 mm offset).
     * Z-rail tower sits on -X side (X = -142 mm); +X is wide-open downhill front!
     * TRUNNION_AXIS_Z_MM = 92.0 mm (+15.1 mm above base deck at 40 deg!).
 - 3:1 GT2 tilt drive: 20T (5 mm) + 60T (8 mm) pulleys with GT2-200mm closed belt (C = 58.52 mm).
@@ -72,10 +73,11 @@ M3_CLEARANCE_DIA_MM = 3.0 + 2 * FDM_CLEARANCE_MM
 M4_CLEARANCE_DIA_MM = 4.0 + 2 * FDM_CLEARANCE_MM
 BEARING_608_OD_MM = 22.0 + FDM_CLEARANCE_MM
 BEARING_608_WIDTH_MM = 7.0
-BEARING_608_SEAT_DEPTH_MM = BEARING_608_WIDTH_MM + 0.5  # 7.5 mm pocket -> positive axial seat for 608ZZ!
+BEARING_608_SEAT_DEPTH_MM = BEARING_608_WIDTH_MM + 0.5  # Exact 7.50 mm pocket -> positive axial seat for 608ZZ!
 BEARING_608_SHOULDER_ID_MM = 16.0                       # Clears 608ZZ Ø12 mm inner race while retaining Ø22 mm outer race
-TRUNNION_STUB_NEG_LEN_MM = 35.0                         # -Y non-drive stub shaft (Y in [-113, -78], +56.8 mm clear of motor!)
-TRUNNION_STUB_POS_LEN_MM = 50.0                         # +Y 60T GT2 drive stub shaft (Y in [+78, +128], coplanar with 20T!)
+TRUNNION_STUB_NEG_LEN_MM = 45.0                         # -Y non-drive stub (Y in [-123, -78]: 12 mm outside 01b for Ø16x8 collar!)
+TRUNNION_STUB_POS_LEN_MM = 54.0                         # +Y 60T GT2 drive stub (Y in [+78, +132]: belt plane Y=+120.5 mm == 20T!)
+GT2_BELT_PLANE_Y_MM = 120.5                             # Exact shared belt centerline for 60T (5 mm spacer) and 20T (boss toward +Y)
 ROD_8MM_CLEARANCE_DIA_MM = 8.0 + FDM_CLEARANCE_MM
 LM8UU_OD_MM = 15.0 + FDM_CLEARANCE_MM
 T8_NUT_BORE_MM = 10.3               # Standard T8 brass nut neck (10.2 mm OD); 1.25 mm wall to 4x M3 holes
@@ -234,10 +236,11 @@ def build_01b_trunnion_post():
                 height=TRUNNION_POST_THICK_MM + 4.0,
                 mode=Mode.SUBTRACT,
             )
+        # Exact 7.50 mm stepped 608ZZ bearing pocket from +Y face (Y in [-0.50, +7.00]) + Ø16.0 mm inner shoulder
         with Locations(
             Pos(
                 0.0,
-                TRUNNION_POST_THICK_MM / 2.0 - BEARING_608_SEAT_DEPTH_MM / 2.0,
+                TRUNNION_POST_THICK_MM / 2.0 - BEARING_608_SEAT_DEPTH_MM / 2.0 + 0.25,
                 TRUNNION_AXIS_Z_MM - BASE_PLATE_THICK_MM,
             )
             * Rot(90, 0, 0)
@@ -895,12 +898,14 @@ def build_and_export_all(export_dir: Path = EXPORT_DIR) -> Tuple[Compound, Dict[
         "trunnion_axis_z_mm": TRUNNION_AXIS_Z_MM,
         "trunnion_stub_neg_len_mm": TRUNNION_STUB_NEG_LEN_MM,
         "trunnion_stub_pos_len_mm": TRUNNION_STUB_POS_LEN_MM,
+        "gt2_belt_plane_y_mm": GT2_BELT_PLANE_Y_MM,
         "gt2_belt_center_distance_mm": round(math.hypot(TILT_BRACKET_CENTER_X_MM, TRUNNION_AXIS_Z_MM - (BASE_PLATE_THICK_MM + TILT_MOTOR_SHAFT_LOCAL_Z_MM)), 2),
     }
 
-    # Nominal assembly of custom parts. Motors, bearings and payload are omitted.
-    z0 = BASE_PLATE_THICK_MM + 0.5
-    p_deck = parts[0][1]
+    # Nominal assembly: shift 01a baseplate down by 0.5 mm for watertight STL separation so ALL upper
+    # parts (01b..06c, 02..05) sit at their EXACT true physical Z (z0 = 5.0 mm, coaxial pivot_z = 92.000 mm!).
+    z0 = BASE_PLATE_THICK_MM
+    p_deck = parts[0][1].moved(Pos(0.0, 0.0, -0.5))
     p_post_pos = parts[1][1].moved(Pos(0.0, TRUNNION_SPAN_Y_MM / 2.0, z0))
     p_post_neg = parts[1][1].moved(Pos(0.0, -TRUNNION_SPAN_Y_MM / 2.0, z0))
     p_motor_bkt = parts[2][1].moved(Pos(TILT_BRACKET_CENTER_X_MM, TILT_BRACKET_CENTER_Y_MM, z0))
