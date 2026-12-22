@@ -26,13 +26,13 @@ inline constexpr float kMaxTiltSpeedDegPerS = 30.0f;
 inline constexpr float kMaxRotateSpeedDegPerS = 180.0f;
 inline constexpr float kMaxZSpeedMmPerS = 40.0f;
 inline constexpr float kDefaultAccelSps2 = 4000.0f;
-inline constexpr int32_t kMaxTiltHomingSteps = 2000;   // ~75 deg ceiling (max 4s if switch unplugged)
-inline constexpr int32_t kMaxZHomingSteps = 80000;     // 200 mm ceiling (> 180 mm max Z travel)
+inline constexpr int32_t kMaxTiltHomingSteps = static_cast<int32_t>(contract::kMaxTiltDeg * kStepsPerDegTilt);
+inline constexpr int32_t kMaxZHomingSteps = static_cast<int32_t>(contract::kMaxZMm * kStepsPerMmZ);
 inline constexpr int32_t kMaxHomingSteps = kMaxZHomingSteps;
 // Cold-start safe homing pulse half-periods [us]:
 //   Tilt: 1000 us half-period = 500 steps/s = 18.75 deg/s (<= kMaxTiltSpeedDegPerS)
 //   Z:    ramped from 600 us (2.08 mm/s cold-start) down to 125 us (10.0 mm/s cruise over 1000 steps)
-//         so full 180 mm Z-homing completes in ~18.5 s (well below 35 s backend HOME timeout!)
+//         so full 120 mm Z-homing takes ~12.5 s of pulse time (well below 35 s backend HOME timeout!)
 inline constexpr uint32_t kHomingTiltHalfPeriodUs = 1000u;
 inline constexpr uint32_t kHomingZStartHalfPeriodUs = 600u;
 inline constexpr uint32_t kHomingZRunHalfPeriodUs = 125u;
@@ -67,7 +67,7 @@ public:
     void init_gpio() noexcept;
 
     // Homes tilt and Z-rail axes against mechanical endstops and zeroes rotation.
-    contract::StatusCode home_all() noexcept;
+    contract::StatusCode home_all(int32_t tilt_search_steps = kMaxTiltHomingSteps) noexcept;
 
     // Bounded axis moves (require is_homed() == true).
     contract::StatusCode move_tilt_deg(
@@ -99,9 +99,9 @@ public:
 private:
     void enable_steppers() noexcept;
     void disable_steppers() noexcept;
-    void execute_profile(uint8_t step_pin,
-                         uint8_t dir_pin,
-                         const TrapezoidProfile& profile) noexcept;
+    [[nodiscard]] bool execute_profile(uint8_t step_pin,
+                                       uint8_t dir_pin,
+                                       const TrapezoidProfile& profile) noexcept;
 
     bool is_homed_ = false;
     bool steppers_enabled_ = false;

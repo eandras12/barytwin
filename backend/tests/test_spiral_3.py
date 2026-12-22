@@ -96,6 +96,8 @@ def test_ac1_serial_bridge_all_8_commands_and_safety_guards() -> None:
     # 3. MOVE_TILT (valid + OUT_OF_RANGE)
     r_tilt_oob = bridge.move_tilt(45.0)
     assert r_tilt_oob.status == "OUT_OF_RANGE"
+    assert bridge.move_tilt(22.5).status == "OUT_OF_RANGE"
+    assert bridge.move_z(106.9).ok
     r_tilt = bridge.move_tilt(22.5)
     assert r_tilt.ok is True
     assert r_tilt.sensors.tilt_deg == pytest.approx(22.5, abs=1e-3)
@@ -111,6 +113,8 @@ def test_ac1_serial_bridge_all_8_commands_and_safety_guards() -> None:
     # 5. MOVE_Z (valid + OUT_OF_RANGE)
     r_z_oob = bridge.move_z(210.0)
     assert r_z_oob.status == "OUT_OF_RANGE"
+    assert bridge.move_z(65.0).status == "OUT_OF_RANGE"
+    assert bridge.move_tilt(0).ok
     r_z = bridge.move_z(65.0)
     assert r_z.ok is True
     assert r_z.sensors.z_mm == pytest.approx(65.0, abs=1e-3)
@@ -118,7 +122,7 @@ def test_ac1_serial_bridge_all_8_commands_and_safety_guards() -> None:
     # 6. READ_SENSORS
     r_sens = bridge.read_sensors()
     assert r_sens.ok is True
-    assert r_sens.sensors.tilt_deg == pytest.approx(22.5, abs=1e-3)
+    assert r_sens.sensors.tilt_deg == pytest.approx(0.0, abs=1e-3)
     assert r_sens.sensors.rotation_deg == pytest.approx(-180.0, abs=1e-3)
     assert r_sens.sensors.z_mm == pytest.approx(65.0, abs=1e-3)
 

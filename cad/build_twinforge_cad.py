@@ -1,15 +1,15 @@
-"""BaryTwin — Mobilis FabLab (8-Hour Limit Compliant) Parametric CAD Generator.
+"""BaryTwin — Mobilis FabLab Parametric CAD Generator.
 
 Optimized specifically for Széchenyi István Egyetem — Mobilis FabLab rules & machines:
-- HARD RULE: Every single 3D-printed part prints in <= 6.5 hours (strictly < 8h FabLab limit!)
+- Planning estimates only. Confirm time, support and filament in the slicer.
 - Rainbow RBL4060 (580x400 mm, 80W CO2 Laser, DXF R12 / SVG):
     * 01a_base_deck_laser (330 x 300 x 5 mm plywood/acrylic baseplate — cuts in 2 min!)
     * 05_slip_insert_laser (Ø150 x 3 mm acrylic slip inserts — cuts in 2 min!)
 - Craftbot FLOW IDEX (425x250x250 mm, 0.4 mm nozzle, CraftWare .3mf/.stl):
-    * All 10 compact 3D-printed parts (each 1.5h - 5.5h, total ~680 g = 1 single 1 kg spool!)
+    * 10 unique printed designs (11 pieces, including two posts)
 
-Non-locking kinematic architecture & physics-locked metrology (1:1 with backend & firmware):
-- Full 0-40 deg tilt clearance (0 SAT clashes even with 100 mm tall object!):
+Nominal dimensions for the CAD model and serial defaults:
+- Nominal 0-40 deg tilt, requires separate stub shafts and physical clearance tests:
     * Z-rail tower sits on -X side (X = -142 mm); +X is wide-open downhill front!
     * TRUNNION_AXIS_Z_MM = 92.0 mm (+15.1 mm above base deck at 40 deg!).
 - 3:1 GT2 tilt drive: 20T (5 mm) + 60T (8 mm) pulleys with GT2-200mm closed belt (C = 58.52 mm).
@@ -87,7 +87,7 @@ TRUNNION_POST_THICK_MM = 14.0
 TRUNNION_POST_WIDTH_X_MM = 42.0     # Wide enough for integrated 2x M3 Tilt-Home microswitch holes on -X side!
 TRUNNION_FLANGE_WIDTH_X_MM = 70.0   # 2x M4 flange bolts at +/-28 mm X (clears 42 mm post + 01c bracket)
 ENDSTOP_M3_PITCH_MM = 9.5           # Standard KW11 / SS-5GL / Makerbot microswitch mounting hole pitch
-# GT2-200mm closed belt (20T + 60T -> exact C = 58.62 mm): shaft at (+55, Z=72) -> C = 58.52 mm!
+# GT2-200mm closed belt (20T + 60T): shaft at (+55, Z=72) -> C = 58.52 mm!
 TILT_BRACKET_CENTER_X_MM = 55.0
 TILT_BRACKET_CENTER_Y_MM = TRUNNION_SPAN_Y_MM / 2.0 + 27.0   # +131.0 mm (foot Y in [119, 143])
 TILT_BRACKET_HOLE_LOCAL_Y_MM = -4.0                           # Global Y = +127.0 mm (23 mm inside edge!)
@@ -757,8 +757,8 @@ def export_laser_files(export_dir: Path) -> Dict[str, Dict[str, str]]:
     )
     out["01a_base_deck_laser"] = {
         "machine": "Rainbow RBL4060 (CO2 80W, 5 mm plywood/acrylic — 2 min)",
-        "dxf": str(base_dxf.relative_to(REPO_ROOT)),
-        "svg": str(base_svg.relative_to(REPO_ROOT)),
+        "dxf": str(base_dxf.relative_to(export_dir.parents[1])),
+        "svg": str(base_svg.relative_to(export_dir.parents[1])),
     }
 
     # 2. Slip insert disc laser sheet (Ø150 mm, 3 mm acrylic — single clean non-intersecting closed perimeter!)
@@ -811,22 +811,15 @@ def export_laser_files(export_dir: Path) -> Dict[str, Dict[str, str]]:
     )
     out["05_slip_insert_laser"] = {
         "machine": "Rainbow RBL4060 / Makeblock Laserbox (3 mm acrylic — 2 min)",
-        "dxf": str(slip_dxf.relative_to(REPO_ROOT)),
-        "svg": str(slip_svg.relative_to(REPO_ROOT)),
+        "dxf": str(slip_dxf.relative_to(export_dir.parents[1])),
+        "svg": str(slip_svg.relative_to(export_dir.parents[1])),
     }
     return out
 
 
-def build_and_export_all() -> Tuple[Compound, Dict[str, Dict]]:
-    """Build all Mobilis-8h-compliant parts, export STEP/STL/3MF + Laser DXF/SVG, and assemble."""
-    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-    # Remove superseded monolithic exports so exports/ stays 100% clean
-    for old_stem in ("01_base_frame", "06a_z_rail_tower"):
-        for ext in (".step", ".stl", ".3mf"):
-            old_p = EXPORT_DIR / f"{old_stem}{ext}"
-            if old_p.exists():
-                old_p.unlink()
-
+def build_and_export_all(export_dir: Path = EXPORT_DIR) -> Tuple[Compound, Dict[str, Dict]]:
+    """Build all nominal parts, export STEP/STL/3MF + Laser DXF/SVG, and assemble."""
+    export_dir.mkdir(parents=True, exist_ok=True)
     parts = [
         ("01a_base_deck_laser", build_01a_base_deck(), "Rainbow RBL4060 Laser (5 mm plywood, 2 min)", 0.05),
         ("01b_trunnion_post", build_01b_trunnion_post(), "Craftbot FLOW IDEX (print 2x, ~1.8h each)", 1.8),
@@ -844,9 +837,9 @@ def build_and_export_all() -> Tuple[Compound, Dict[str, Dict]]:
 
     manifest: Dict[str, Dict] = {}
     for name, solid, machine, est_h in parts:
-        step_path = EXPORT_DIR / f"{name}.step"
-        stl_path = EXPORT_DIR / f"{name}.stl"
-        threemf_path = EXPORT_DIR / f"{name}.3mf"
+        step_path = export_dir / f"{name}.step"
+        stl_path = export_dir / f"{name}.stl"
+        threemf_path = export_dir / f"{name}.3mf"
 
         export_step(solid, str(step_path))
         export_stl(solid, str(stl_path), tolerance=0.05, angular_tolerance=0.2)
@@ -856,6 +849,8 @@ def build_and_export_all() -> Tuple[Compound, Dict[str, Dict]]:
         mesher.write(str(threemf_path))
 
         tm = trimesh.load(str(stl_path), force="mesh")
+        if not solid.is_valid or len(solid.solids()) != 1 or not tm.is_volume:
+            raise ValueError(f"Invalid volume for {name}")
         bb = solid.bounding_box()
         manifest[name] = {
             "machine": machine,
@@ -864,12 +859,12 @@ def build_and_export_all() -> Tuple[Compound, Dict[str, Dict]]:
             "bbox_mm": [round(bb.size.X, 2), round(bb.size.Y, 2), round(bb.size.Z, 2)],
             "volume_cm3": round(float(solid.volume) / 1000.0, 2),
             "watertight": bool(tm.is_watertight),
-            "step": str(step_path.relative_to(REPO_ROOT)),
-            "stl": str(stl_path.relative_to(REPO_ROOT)),
-            "3mf": str(threemf_path.relative_to(REPO_ROOT)),
+            "step": str(step_path.relative_to(export_dir.parents[1])),
+            "stl": str(stl_path.relative_to(export_dir.parents[1])),
+            "3mf": str(threemf_path.relative_to(export_dir.parents[1])),
         }
 
-    manifest["laser_cut_sheets"] = export_laser_files(EXPORT_DIR)
+    manifest["laser_cut_sheets"] = export_laser_files(export_dir)
     manifest["metrology"] = {
         "load_cell_radius_mm": LOAD_CELL_RADIUS_MM,
         "load_cell_z_offset_mm": round(CAD_LOAD_CELL_Z_OFFSET_MM, 2),
@@ -880,7 +875,7 @@ def build_and_export_all() -> Tuple[Compound, Dict[str, Dict]]:
         "gt2_belt_center_distance_mm": round(math.hypot(TILT_BRACKET_CENTER_X_MM, TRUNNION_AXIS_Z_MM - (BASE_PLATE_THICK_MM + TILT_MOTOR_SHAFT_LOCAL_Z_MM)), 2),
     }
 
-    # Assemble all components cleanly on the 5 mm laser-cut base deck (0 static & 0..40 deg dynamic clashes!)
+    # Nominal assembly of custom parts. Motors, bearings and payload are omitted.
     z0 = BASE_PLATE_THICK_MM + 0.5
     p_deck = parts[0][1]
     p_post_pos = parts[1][1].moved(Pos(0.0, TRUNNION_SPAN_Y_MM / 2.0, z0))
@@ -917,13 +912,15 @@ def build_and_export_all() -> Tuple[Compound, Dict[str, Dict]]:
             p_led,
         ],
     )
-    asm_step = EXPORT_DIR / "twinforge_assembly.step"
+    asm_step = export_dir / "twinforge_assembly.step"
     export_step(assembly, str(asm_step))
+    export_stl(assembly, str(export_dir / "twinforge_assembly.stl"), tolerance=0.05, angular_tolerance=0.2)
 
-    (EXPORT_DIR / "cad_manifest.json").write_text(
+    (export_dir / "cad_manifest.json").write_text(
         json.dumps(manifest, indent=2), encoding="utf-8"
     )
     return assembly, manifest
 
 
-result, _manifest = build_and_export_all()
+if __name__ == "__main__":
+    result, _manifest = build_and_export_all()

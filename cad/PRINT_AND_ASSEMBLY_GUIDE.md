@@ -1,12 +1,14 @@
 # BaryTwin — Részletes, Laikusbarát 3D Nyomtatási, Lézervágási & Összeszerelési Útmutató
 
-> **Cél:** Ez az útmutató úgy lett megírva, hogy **akkor is hibátlanul meg tudd építeni a gépet**, ha most először használsz 3D nyomtatót vagy lézervágót a FabLabban. Minden lépés végén találsz egy **Ellenőrző pipát** — csak akkor lépj tovább, ha az rendben van!
+## Gyártás előtti nyitott kérdések
 
----
+**Az összeállítás még nem kapott gyártási jóváhagyást.** A STEP csak a saját tervezésű darabokat tartalmazza. A `cad/verify_exports.py` ellenőrzésében a korábban előírt, középen végigfutó Ø8 × 250 mm tengely és a forgatómotor 42,3 × 42,3 × 40 mm-es befoglaló teste 2126,2 mm³-en átfedi egymást. Az átmenő tengelyes szerelést elvetettük. Két külön, 42 mm hosszú próbatest a névleges modellben elfér. A tényleges méreteket a csapágy, az axiális rögzítés, a szíjtárcsa és a mérőcellák együttes illesztése után lehet véglegesíteni.
 
-## 0. Mielőtt bemész a Mobilis FabLabba (Pendrive előkészítése)
+A felső záróelem alja 247,5 mm, a kocsi névleges felső síkja alaphelyzetben 114 mm. Az érintkezésig számolt 133,5 mm-nél kisebb, 120 mm-es szoftveres határt használunk. A kocsi és négy billenő elem vizsgálata 0–40° között 2°-os lépésekben, 100 / 106,9 / 120 mm parkolásnál történt. A kábelezés, a rögzítők és a tárgy nincsenek benne. A szerelési modellben a talpak alatt 0,5 mm, a betét alatt 0,1 mm megjelenítési rés van. A névleges mérési eltolásokat a megépített szerkezeten kell ellenőrizni.
 
-> **Mobilis FabLab 8 órás szabály (100%-ban betartva!):** A tervezést átalakítottuk úgy, hogy **EGYETLEN 3D-nyomtatott alkatrész sem haladja meg az 5.5 órát**, a nagy alaplapot pedig **2 perc alatt lézervágod ki 5 mm-es rétegelt lemezből**! Így az egész gép **1 tekercs (~680 g) PETG-ből** kijön — és **EGYETLEN alkatrészhez SEM kell 3D-s támasz (support)**, ha betartod az alábbi táblázat fektetését!
+A nyomtatási idő, az anyagigény és a támaszok előzetes becslések. Tíz különböző nyomtatott forma összesen **11 darabot** jelent a két torony miatt. Az R12 DXF megnyitásakor állítsd milliméterre az egységet, majd ellenőrizd a 330 × 300 mm-es külső méretet és a 150 mm-es korongot.
+
+## 0. Fájlok az illesztés véglegesítése után
 
 Másold fel egy **üres vagy tiszta pendrive-ra** a repó `cad/exports/` mappájából az alábbi fájlokat:
 
@@ -14,7 +16,7 @@ Másold fel egy **üres vagy tiszta pendrive-ra** a repó `cad/exports/` mappáj
 - `01a_base_deck_laser_r12.dxf` *(vagy `.svg` — **330 × 300 mm** alaplap, **5 mm-es rétegelt lemezből**!)*
 - `05_slip_insert_laser_r12.dxf` *(vagy `.svg` — **Ø150 mm** csúszólap, **3 mm-es akrilból**, 3 db!)*
 
-### 3D Nyomtatáshoz (Craftbot FLOW IDEX / XL — minden darab bőven 8 óra ALATT!):
+### 3D Nyomtatáshoz (Craftbot FLOW IDEX / XL — szeletelőben ellenőrizendő időbecslés):
 - `01b_trunnion_post.3mf` *(**2 db-ot nyomtass belőle!** — billentő csapágytorony, ~1.8 óra/db)*
 - `01c_tilt_motor_bracket.3mf` *(billentő NEMA17 motortartó GT2-200mm szíjhoz, ~2.2 óra)*
 - `01d_electronics_tray.3mf` *(ESP32-S3 + TMC2209 doboz, ~1.8 óra)*
@@ -26,19 +28,19 @@ Másold fel egy **üres vagy tiszta pendrive-ra** a repó `cad/exports/` mappáj
 - `06b_mag_carriage.3mf` *(magnetométer kocsi, lapos 0%-os túlnyúlású karral, ~1.8 óra)*
 - `07_led_ring_and_phone_mount.3mf` *(LED-gyűrű + telefontartó kar, ~3.8 óra)*
 
-*(Tipp: ha a CraftWare valamiért nem szereti a `.3mf`-et, ugyanezek a fájlok `.stl` formátumban is ott vannak ugyanabban a mappában — az `.stl` 100%-ban ugyanaz a 3D modell!)*
+*(Tipp: ha a CraftWare valamiért nem szereti a `.3mf`-et, ugyanezek a fájlok `.stl` formátumban is ott vannak ugyanabban a mappában — az `.stl` méretét és a milliméteres importot is ellenőrizd.)*
 
 ---
 
-## 1. RÉSZ — 3D Nyomtatás a Mobilis FabLabban (5 rövid, 8 órán belüli kör!)
+## 1. RÉSZ — 3D Nyomtatás a Mobilis FabLabban (5 tervezett kör)
 
-Így tudod a legokosabban beadni a Mobilis FabLab „max. 8 órás” szabálya szerint (minden tálca **4–6 óra** alatt lefut egyetlen **Craftbot FLOW IDEX**-en!):
+Így tudod a legokosabban beadni a Mobilis FabLab „max. 8 órás” szabálya szerint (az időket ellenőrizd a gép saját szeletelőjében):
 
 | Kör / Tálca | Fájlok a tálcán | Össz. idő | Hogyan feküdjenek az asztalon? | Kell Support? |
 | :---: | :--- | :---: | :--- | :--- |
-| **1. kör** | `01b_trunnion_post.3mf` (**2×**) + `01c_tilt_motor_bracket.3mf` + `01d_electronics_tray.3mf` | **~5.5 óra** | Mindegyik **lapjával lefelé** (a nagy talpukon) | **Nem kell** |
+| **1. kör** | `01b_trunnion_post.3mf` (**2×**) + `01c_tilt_motor_bracket.3mf` + `01d_electronics_tray.3mf` | **~7.6 óra** | Mindegyik **lapjával lefelé** (a nagy talpukon) | **Nem kell** |
 | **2. kör** | `02_tilt_cradle.3mf` | **~5.5 óra** | **Lapjával lefelé** (a két fül felfelé nézzen) | **Nem kell** |
-| **3. kör** | `03_loadcell_spider.3mf` + `06a_z_base_block.3mf` + `06c_z_top_cap.3mf` | **~6.5 óra** | `03` és `06c` **lapjával lefelé**; **`06a_z_base_block` FEJJEL LEFELÉ (180° X-forgatás)**, hogy a 6 mm-es motorhíd feküdjön az asztalon! | **Nem kell!** |
+| **3. kör** | `03_loadcell_spider.3mf` + `06a_z_base_block.3mf` + `06c_z_top_cap.3mf` | **~6.8 óra** | `03` és `06c` **lapjával lefelé**; **`06a_z_base_block` FEJJEL LEFELÉ (180° X-forgatás)**, hogy a 6 mm-es motorhíd feküdjön az asztalon! | **Nem kell!** |
 | **4. kör** | `04_turntable_platter.3mf` + `06b_mag_carriage.3mf` | **~6.3 óra** | `04_turntable_platter`: süllyesztett tálca **felfelé**; `06b_mag_carriage`: **lapos aljával lefelé** (a 3 nagy lyuk függőlegesen, a kar végig az asztalon fekszik!) | **Nem kell!** (`0.0%` túlnyúlás!) |
 | **5. kör** | `07_led_ring_and_phone_mount.3mf` | **~3.8 óra** | **Lapjával lefelé (felfelé álló U-bölcsővel — NE fordítsd fejjel lefelé!)** | **Nem kell!** (`0.0%` túlnyúlás!) |
 
@@ -100,7 +102,7 @@ Két dolgot vágunk ki lézerrel, mindkettőnél **1. KÉK réteg (`CUT_INNER`) 
 
 ### 2. Lépés: Billentő Bölcső (`02_tilt_cradle`), GT2 3:1 Hajtás & IMU beszerelése
 1. Helyezd a **LSM6DSO** (vagy **MPU6050**) gyorsulásmérő modult laposan a bölcső `-X/-Y` sarkában lévő `26×26 mm`-es zsebbe. **KRITIKUS IRÁNYÍTÁS (előjel!):** a NYÁK-ra szitázott **`+X` nyíl a `-X` oldal (a Z-torony, azaz a „felfelé emelkedő” oldal) felé**, a **`+Z` tengely pedig FELFELÉ** nézzen! Így `+30°`-os billentésnél valóban `+30.0°`-ot mér (nem `-30°`-ot!). Rögzítsd `M3` csavarral vagy kétoldalas szivacsos ragasztóval, hogy ne billegjen.
-2. Tedd be a bölcsőt a két `01b` csapágytorony közé, dugd át a **`Ø8 mm × 250 mm` acéltengelyt** az egyik csapágyon → bölcső fülén → másik csapágyon keresztül, a bölcső két fülénél reszelj egy pici lapolást a Dremellel a tengelyre és rögzítsd felülről **2 db `M3×12 mm` hernyó/rögzítőcsavarral** *(hogy a tengely biztosan ne forogjon el üresben a bölcsőben!)*, majd tedd fel a `+Y` tengelyvégre a **`60T` (8 mm furat) GT2 szíjtárcsát**, a billentő NEMA17 tengelyére a **`20T` (5 mm furat) szíjtárcsát**, és fűzd rá a **`GT2-200mm`** zárt szíjat (`58.5 mm` tengelytáv!).
+2. **Az átmenő tengely itt nem használható.** A kétoldali tengelycsonk méretét és rögzítését a fenti illesztési vizsgálat után kell meghatározni. A tervezett áttétel 20T és 60T, a névleges tengelytáv 58,5 mm. A hajtást csak jóváhagyott mechanikai terv alapján szereld össze.
 - [ ] **Ellenőrzés:** A bölcső simán, akadás nélkül tud billenni $0^\circ$ és $40^\circ$ között (`+15 mm` légrés marad az alaplap fölött teljes `40°`-nál is!), és $0^\circ$-nál pontosan megnyomja a billentés végálláskapcsolót!
 
 ### 3. Lépés: 3× Álló, Tangenciális YZC-131 Mérőcella (`02` → `03`) & Szabadon Forgó Asztal (`04`)
@@ -119,9 +121,9 @@ Két dolgot vágunk ki lézerrel, mindkettőnél **1. KÉK réteg (`CUT_INNER`) 
 ### 4. Lépés: Z-sín Mágneses Röntgen Torony (`06a_z_base_block` + `06c_z_top_cap` + `06b_mag_carriage`)
 1. Nyomj be **2 db `LM8UU` lineáris csapágyat** a `06b_mag_carriage` két szélső kerek lyukába (`60 mm` tengelytáv), és csavarozd rá középre a **T8 réz anyát** a **4 db `M3×12 mm`** csavarral (`Ø16 mm` furatkör).
 2. **FONTOS (MÁGNESES HIGIÉNIA & TENGELYIRÁNY!):** Helyezd az **MMC5983MA magnetométer** panelt a `06b_mag_carriage` kinyúló karjának végén lévő zsebbe (pontosan `R_s = 95.0 mm` sugáron!) úgy, hogy a NYÁK **`+X` nyila a forgóasztal közepe (`+X`) felé**, **`+Y` a billentőmotor (`+Y`) felé**, **`+Z` pedig FELFELÉ** mutasson — és rögzítsd **KIZÁRÓLAG MŰANYAG (NYLON) CSAVARRAL** vagy egy pötty meleg ragasztóval! *(Acélcsavar meghamisítaná a mágneses mérést!)*
-3. Csúsztasd be a Z-tengely NEMA17 motorját a `06a_z_base_block` nyitott `46×46 mm`-es alsó motoröblébe (tengellyel **felfelé**, a 60 mm-re lévő acélrudak között `4.85 mm/oldal` légréssel!), és csavarozd fel felülről a 6 mm-es hídra **4 db `M3×10 mm`** csavarral. Tedd rá az **`5×8 mm` kuplungot**, fűzd be a **`250 mm` T8 (`8 mm lead`) menetes orsót** és a **2 db `Ø8 mm × 250 mm` sima acélrudat** *(pontosan `250.00 mm` a két fészek távolsága — vágni sem kell!)* a `06b_mag_carriage`-on keresztül a `06c_z_top_cap` `608ZZ` csapágyába.
-4. Csavarozd fel a **Z-Home végálláskapcsolót** a **`06a_z_base_block` tetején (`+Y` szárny) lévő két integrált `M3` furatra** (`9.5 mm` osztás) **2 db `M3×25 mm` távtartón** keresztül! Így a `06b_mag_carriage` pontosan **`Z_alj = 88.0 mm`** magasságban (`+4 mm`-rel az `5×8 mm`-es kuplung felett!) megnyomja a kapcsolót — a backend valódi USB soros módban **automatikusan** alkalmazza a hozzá tartozó **`36.9 mm`**-es `BARYTWIN_Z_HOME_OFFSET_MM` és **`41.25 mm`**-es `BARYTWIN_LOAD_CELL_Z_OFFSET_M` CAD-kalibrációt, és minden billentés előtt automatikusan felparkolja a kocsit!
-5. Csavarozd fel a `06a_z_base_block`-ot a `01a` alaplap **`-X` oldalára** (a billentési lejtővel ellentétes oldalra — így `0..40°` között 0 dinamikus ütközés van!) **4 db `M4×16 mm`** csavarral a felső `Ø9 mm`-es kulcsnyílásokon keresztül.
+3. Csúsztasd be a Z-tengely NEMA17 motorját a `06a_z_base_block` nyitott `46×46 mm`-es alsó motoröblébe (tengellyel **felfelé**, a 60 mm-re lévő acélrudak között `4.85 mm/oldal` légréssel!), és csavarozd fel felülről a 6 mm-es hídra **4 db `M3×10 mm`** csavarral. Tedd rá az **`5×8 mm` kuplungot**, fűzd be a **`250 mm` T8 (`8 mm lead`) menetes orsót** és a **2 db `Ø8 mm × 250 mm` sima acélrudat** *(a rúd és az orsó beépítési hosszát külön ellenőrizni kell)* a `06b_mag_carriage`-on keresztül a `06c_z_top_cap` `608ZZ` csapágyába.
+4. Csavarozd fel a **Z-Home végálláskapcsolót** a **`06a_z_base_block` tetején (helyi `+Y`, beépítve `−Y` szárny) lévő két integrált `M3` furatra** (`9.5 mm` osztás) **2 db `M3×25 mm` távtartón** keresztül! Így a `06b_mag_carriage` pontosan **`Z_alj = 88.0 mm`** magasságban (`+4 mm`-rel az `5×8 mm`-es kuplung felett!) megnyomja a kapcsolót — a backend valódi USB soros módban **automatikusan** alkalmazza a hozzá tartozó **`36.9 mm`**-es `BARYTWIN_Z_HOME_OFFSET_MM` és **`41.25 mm`**-es `BARYTWIN_LOAD_CELL_Z_OFFSET_M` névleges CAD-eltolást, és minden billentés előtt automatikusan felparkolja a kocsit!
+5. Csavarozd fel a `06a_z_base_block`-ot a `01a` alaplap **`-X` oldalára** (a billentési lejtővel ellentétes oldalra — a fenti mintavételes vizsgálat szerint) **4 db `M4×16 mm`** csavarral a felső `Ø9 mm`-es kulcsnyílásokon keresztül.
 - [ ] **Ellenőrzés:** Kézzel megforgatva a T8 orsót, a magnetométer-kocsi simán, akadás nélkül jár fel-le, a kar vége `1.5 mm` légrést tart a forgóasztal szélétől, a szenzor pontosan `R_s = 95.0 mm`-re áll (`X = -95.0 mm`, `180°` azimut), és a T8 orsó teteje akadálytalanul elfér a `07` híd mellett!
 
 ### 5. Lépés: LED-gyűrű & Telefontartó (`07_led_ring_and_phone_mount`)
@@ -129,4 +131,4 @@ Két dolgot vágunk ki lézerrel, mindkettőnél **1. KÉK réteg (`CUT_INNER`) 
 2. Ragaszd körbe az **`50 cm` WS2812B 5V LED szalagot** (~30 LED) a `Ø164 mm`-es gyűrű belső peremére, majd ragassz a gyűrű alsó sima peremére kör alakú **lineáris polarizációs fóliát**.
 3. Vágj egy kis `20×20 mm`-es négyzetet a polarizációs fóliából, és tedd a telefonod kamerája elé **90°-kal elforgatva** a LED-gyűrű fóliájához képest! A `07` kar végén lévő nyitott **`46 × 12 mm`-es U-bölcsőbe** bármely `70–85 mm` széles okostelefon tokkal együtt becsúsztatható *(vagy az alatta lévő `Ø6.6 mm`-es `1/4"-20` fotós furatba csavart kis gömbfejjel ~35°-kal lefelé döntve közvetlenül a LED-gyűrű alatt rálát a forgóasztalon lévő tárgyra!)*. *(Teszt: nézz át a kis fólián a LED felé, és forgasd addig, amíg a LED fénye a legsötétebb — ekkor eltűnnek a csillogások!)*
 
-**Gratulálok — a teljes mechanika készen áll!** Következő lépés az elektronika összekötése: nyisd meg a `docs/vault/04-Research-and-Discovery/wiring-diagram.md` útmutatót!
+**Átvétel előtt** ellenőrizni kell a fenti nyitott mechanikai kérdéseket, a végállásokat és a terhelt mozgástartományt. A 32°-os súlypontméréshez elmozdulás ellen rögzített tárgyat feltételezünk. A befogó az üres tárázáskor is legyen jelen, változatlan helyzetben. A villamos terv a `docs/vault/04-Research-and-Discovery/wiring-diagram.md` fájlban található.

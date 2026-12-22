@@ -2,22 +2,23 @@
 
 **Desktop Real2Sim Physical Digital Twin Scanner & Robotics Simulation Stack**
 
-BaryTwin is a ~58,000 HUF (~$145) 3D-printed & laser-cut desktop Real2Sim scanner that turns a 3–15 cm, 50–1,500 g physical object into a **physically grounded, simulation-ready Digital Twin** (`.urdf`, `.mjcf`, `.glb`, per-hull `.stl`) in 3–5 minutes.
+BaryTwin is a prototype for estimating mass, center of mass and magnetic anomalies on a tilting table. It includes a simulator, ESP32-S3 firmware and a local inspection UI. The 3–5 minute cycle, physical accuracy and assembly fit are design targets. No hardware was used in the [software audit](docs/specs/spiral-6-evidence-audit.md).
 
-The platform runs **100% offline in deterministic Mock Hardware mode** out of the box, and switches seamlessly to a physical **ESP32-S3 USB-CDC Serial** rig when connected.
+**Before fabrication**, see the [assembly limits](cad/PRINT_AND_ASSEMBLY_GUIDE.md). A continuous 250 mm tilt shaft intersects the central drive motor. The proposed split shafts still need fit and retention checks. USB STOP is processed between commands and cannot interrupt a running motion.
 
----
+The serial CoM sweep reaches 32°. It assumes a restrained object and an unchanged fixture during zeroing and acquisition. For the unrestrained 60 mm trick cube, the model's gravity line reaches the support edge at arctan((30 − 12) / 39) ≈ 24.8° if there is no slip. Review the fixture, independent stop and per-channel load calibration before any powered test. Zeroing does not establish the nominal 420 counts/g scale.
 
-## Key Capabilities
+## What each result means
 
-- **Watertight 3D Mesh + `CoACD` Convex Decomposition:** Modular `MeshReconstructionAdapter` (macOS Apple Object Capture CLI / Visual Hull + Poisson / Synthetic watertight) feeding directly into `coacd` + `trimesh` for simulation-ready convex collision hulls.
-- **3× HX711 3D Center-of-Mass + Flip-and-Stitch Cross-Validation:** Measures true mass ($M$) and 3D Center of Mass $(x_{cm}, y_{cm}, z_{cm})$ using 3 synchronized 24-bit load cells across tilt angles, cross-validated with an inverted Flip-and-Stitch pass.
-- **Cylindrical Magnetic Anomaly Heatmap + SciPy Dipole Localization:** Scans a 360° × Z-rail cylindrical field with an 18-bit `MMC5983MA` magnetometer (with SET/RESET demagnetization offset cancellation) and localizes hidden ferromagnetic cores via `scipy.optimize.least_squares` nonlinear dipole fitting.
-- **120 fps OpenCV Lucas–Kanade Optical Flow Slip & Tip-Over Tracker:** Tracks rigid-body translation and rotation (`cv2.goodFeaturesToTrack` + `cv2.calcOpticalFlowPyrLK` + RANSAC affine estimation) across swappable friction plates (acrylic, silicone gripper pad, fabric) to separate true sliding from tip-over.
-- **Native macOS MuJoCo Closed-Loop Sim2Real Calibration:** Fits dynamic friction ($\mu_k$) directly inside `mujoco` against the measured 120 fps incline trajectory, paired with an interactive browser **Rapier.js (WASM)** 40° Friction Lab using the object's shifted 3D CoM inertia.
-- **Force-Closure 2-Finger Robot Grasp Synthesis:** Generates antipodal grasp pairs ranked by wrench margin and torque load, with vectorized 3D solid-angle winding-number interior checks for concave geometries (e.g., CNC L-Brackets).
-- **Automated Twin Inspector (100% Offline Heuristics + Optional Vision API):** Deterministic physics-rule engineering report (object classification, hidden-metal safety flags, grasp strategy notes) running 100% offline out of the box, with optional `GEMINI_API_KEY` vision enrichment.
-- **Simulation-Ready Exports:** One-click **URDF** (with per-hull `.stl` collision meshes), **MuJoCo MJCF** (with full $3\times 3$ parallel-axis `fullinertia` tensor), and **GLB** export.
+| Result | Source and limitations |
+| --- | --- |
+| Mock and loopback | All inputs are synthetic. Loopback exercises the serial protocol with simulated sensors. |
+| Serial | The load cells, IMU and magnetometer supply readings. The operator must calibrate the empty table first. The readings depend on the load cell scale and actual build dimensions. |
+| Center of mass | The mock model simulates two poses. Serial mode reports an unverified estimate until a separate inverted sweep is supplied through the Python flip callback. The browser does not request a flip. |
+| Geometry and friction | All modes use a selected profile, synthetic video and a synthetic slide trajectory. The OpenCV tracker and MuJoCo optimizer run on these inputs. The idealized slide can extend far beyond the physical insert. Rapier uses a box approximation. |
+| Magnetism and grasp | A null dipole indicates insufficient fit. A magnetic signature cannot establish material composition. Grasp candidates assume soft fingers and require physical validation. |
+| Export | URDF references the GLB and every collision STL in the same folder. MJCF embeds its hulls. Inertia is a uniform-density mesh estimate. Exported files carry provenance. |
+| Inspector | Offline rules are the default. With a Gemini key, the inspector sends a JSON summary for analysis. It does not process a real camera image. |
 
 ---
 
@@ -39,8 +40,8 @@ The platform runs **100% offline in deterministic Mock Hardware mode** out of th
 |  - magnetic_xray.py    -> Cylindrical Heatmap + SciPy Dipole Localization   |
 |  - friction_tracker.py -> 120 fps OpenCV Lucas-Kanade Slip/Tip-Over Tracker |
 |  - sim2real_cal.py     -> Native macOS MuJoCo Closed-Loop Calibration       |
-|  - grasp_synthesis.py  -> Force-Closure Grasp Synthesis (Concave-Safe)      |
-|  - gemini_analyzer.py  -> Automated Twin Inspector (Offline + Vision API)   |
+|  - grasp_synthesis.py  -> Soft-finger antipodal grasp candidates           |
+|  - gemini_analyzer.py  -> Automated Twin Inspector (Offline + JSON API  )   |
 |  - exporter.py         -> URDF / MJCF (fullinertia) / GLB / Hull STL        |
 +--------------------------------------+--------------------------------------+
                                        | REST + WS (/ws/telemetry)
@@ -75,13 +76,13 @@ barytwin/
 │   ├── pipeline/                 # orchestrator, vision_mesh, physics_com, magnetic_xray,
 │   │                             # friction_tracker, sim2real_cal, grasp_synthesis,
 │   │                             # gemini_analyzer, exporter
-│   └── tests/                    # pytest suite (Spiral 1–4)
+│   └── tests/                    # pytest suite (Spiral 1–6)
 ├── frontend/                     # React 18 + TypeScript + Vite + Tailwind + Three.js + Rapier.js
 │   ├── package.json
 │   └── src/                      # App.tsx, hooks/, types/, components/
 ├── cad/                          # Parametric Build123d CAD, Mobilis 3MF/STL/STEP & laser DXF/SVG
 └── docs/
-    ├── specs/                    # Spiral 0–5 engineering specifications
+    ├── specs/                    # Spiral 0–6 engineering specifications
     └── vault/                    # Project Obsidian Vault (architecture, dev-logs, reviews, guides)
 ```
 
@@ -104,7 +105,7 @@ backend/.venv/bin/pip install --upgrade pip
 backend/.venv/bin/pip install -r backend/requirements.txt
 
 # Frontend dependencies
-cd frontend && npm install && cd ..
+cd frontend && npm ci && cd ..
 
 # Optional: local environment variables (never commit .env)
 cp .env.example .env
@@ -136,9 +137,10 @@ cd frontend && npm run dev -- --host 127.0.0.1 --port 5173
 | :--- | :--- | :--- |
 | `BARYTWIN_HARDWARE_MODE` | `mock` | `mock` (offline deterministic profiles) or `serial` (ESP32-S3 USB-CDC) |
 | `BARYTWIN_SERIAL_PORT` | `/dev/cu.usbmodem101` | Target USB-CDC serial device path (validated against OS port enumeration) |
-| `GEMINI_API_KEY` | *(empty)* | Optional Gemini Vision API key; leave blank for 100% offline heuristics |
+| `GEMINI_API_KEY` | *(empty)* | Optional Gemini API key. Leave blank for 100% offline heuristics |
 | `BARYTWIN_BACKEND_HOST` | `127.0.0.1` | FastAPI bind host |
 | `BARYTWIN_BACKEND_PORT` | `8000` | FastAPI bind port |
+| `BARYTWIN_FRONTEND_PORT` | `5173` | Launcher UI port. The launcher derives local origins and API URLs from the configured ports. |
 | `BARYTWIN_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Allowed frontend CORS origins |
 | `BARYTWIN_LOAD_CELL_Z_OFFSET_M` | `0.04125` | Vertical offset (m) from load-cell pivot plane to platter top (auto-applied on real USB serial, matches CAD) |
 | `BARYTWIN_MAG_SENSOR_AZIMUTH_DEG` | `180.0` | Magnetometer Z-tower azimuth angle in deg (`-X` side in CAD) |
@@ -154,8 +156,8 @@ cd frontend && npm run dev -- --host 127.0.0.1 --port 5173
 | :--- | :--- | :--- |
 | `GET` | `/api/health` | Service health and active hardware mode (`mock` or `serial`) |
 | `GET` | `/api/profiles` | Lists available synthetic object profiles (`trick_cube`, `gaming_mouse`, `l_bracket`) |
-| `POST` | `/api/scan/run` | Runs a full scan pipeline (`profile_id`, `surface`, `seed`) and returns `DigitalTwinResult` |
-| `GET` | `/api/twin/latest` | Returns the most recent `DigitalTwinResult` (auto-runs default scan on cold start) |
+| `POST` | `/api/scan/run` | Runs a scan (`profile_id`, `surface`, `seed`, `expected_mode`) and returns `DigitalTwinResult` |
+| `GET` | `/api/twin/latest` | Returns the most recent `DigitalTwinResult` (cold start auto-runs only in mock mode, empty serial returns 404) |
 | `GET` | `/api/twin/export/{urdf\|mjcf\|glb}` | Downloads the latest Digital Twin as `.urdf`, `.mjcf`, or `.glb` |
 | `GET` | `/api/twin/export/hull/{index}.stl` | Downloads an individual `CoACD` convex collision hull `.stl` referenced by the URDF |
 | `GET` | `/api/hardware/ports` | Enumerates connected USB-CDC serial devices and current bridge connection/calibration status |
@@ -163,11 +165,13 @@ cd frontend && npm run dev -- --host 127.0.0.1 --port 5173
 | `POST` | `/api/hardware/calibrate` | Runs Phase 0 empty-table calibration (5-angle tilt tare + 72-pt 3D magnetic baseline) before loaded serial scans |
 | `WS` | `/ws/telemetry` | Live scan telemetry stream (`{"action":"start_scan","profile_id":"l_bracket","surface":"silicone","seed":42}`) |
 
-Example export via `curl`:
+Unknown scan fields and invalid explicit numerical offsets are rejected. Both REST and WebSocket scans default to `expected_mode="mock"`. Set `"expected_mode":"serial"` explicitly after Phase 0. A mode mismatch, missing calibration or busy device returns HTTP 409 or a WebSocket error. Every result includes `source` and `scan_id`. Add `?scan_id=<id>` to any export to reject stale downloads. The UI also verifies the `X-Scan-ID` and `X-Twin-Source` response headers. Use one backend worker per instrument. Keep the service local. The origin check does not authenticate clients.
+
+Run a mock scan and download the self-contained MuJoCo model
 ```bash
-curl -fsSL http://127.0.0.1:8000/api/twin/export/mjcf -o twin.mjcf
-curl -fsSL http://127.0.0.1:8000/api/twin/export/urdf -o twin.urdf
-curl -fsSL http://127.0.0.1:8000/api/twin/export/glb  -o twin.glb
+curl -fsS -H 'Content-Type: application/json' -d '{"expected_mode":"mock"}' http://127.0.0.1:8000/api/scan/run -o scan.json
+id=$(backend/.venv/bin/python -c 'import json; print(json.load(open("scan.json"))["scan_id"])')
+curl -fsS "http://127.0.0.1:8000/api/twin/export/mjcf?scan_id=$id" -o twin.mjcf
 ```
 
 ---
@@ -179,10 +183,28 @@ curl -fsSL http://127.0.0.1:8000/api/twin/export/glb  -o twin.glb
 backend/.venv/bin/python -m pytest backend/tests -v
 ```
 
+The Python suite includes a native C++ wire test. Check the skip summary with `-ra` if no compiler is installed. See [firmware tests](firmware/README.md) for the Arduino fault injection build and the separate `pio run -d firmware` target build.
+
+### CAD files
+
+Use a separate environment for the optional CAD packages. The checker reads the existing artifacts without overwriting them.
+
+```bash
+python3 -m venv cad/.venv
+cad/.venv/bin/python -m pip install -r cad/requirements.txt
+cad/.venv/bin/python cad/verify_exports.py --rebuild
+```
+
+This checks all 45 repository files and verifies 43 rebuilt artifacts in a temporary directory. The assembly SVG and PNG are static previews checked for structure only. Mesh tolerances allow 0.11 mm in dimensions and under 0.3% in volume relative to STEP. Tessellations may differ.
+
 ### Frontend (`vitest` + TypeScript & Production Build)
 ```bash
 cd frontend && npm test && npm run build
 ```
+
+### Optional local browser check
+
+Start a dedicated mock instance with no Gemini key. With Chrome and Python Playwright installed, run `python scripts/check_browser.py` from the repository root in another terminal. Use the same `BARYTWIN_FRONTEND_PORT` as the launcher. This test replaces the latest mock result. It blocks POST requests, requires two WebSocket completions and checks the scan ID in all four downloaded formats.
 
 ### Firmware C++20 Native Host Tests (`clang++`)
 Runs the ESP32-S3 motion planner, HX711/LSM6DSO/MMC5983MA sensor hub, pin-safety `static_assert` guards, and NDJSON RPC dispatcher natively on macOS/Linux without PlatformIO:
@@ -212,7 +234,7 @@ Total estimated hardware BOM: **~58,000 HUF** (original SparkFun MMC5983MA + LSM
 | **LSM6DSO** (or MPU6050) I2C 6-axis IMU | 1 | True table tilt angle ($\theta$, 0–40°; both auto-detected!) |
 | **MMC5983MA** 18-bit I2C Magnetometer | 1 | Cylindrical 3D magnetic anomaly scan (with SET/RESET) |
 | **NEMA17 + TMC2209** silent driver (`1/16` microstep) | 3 | 1:1 turntable rotation, 3:1 GT2 tilt (`20T:60T`), T8 Z-rail |
-| **T8 leadscrew (`250 mm`, `8 mm lead`) + 3× `Ø8×250 mm` rods** | 1 set | Z-rail linear stage + trunnion tilt shaft (zero cutting) |
+| **T8 leadscrew (`250 mm`, `8 mm lead`) + 3× `Ø8×250 mm` rods** | 1 set | Two linear guides and stock for separate tilt stubs, lengths pending fit checks |
 | **Endstop Microswitch** | 2 | Tilt Home ($0^\circ$) and Z-rail Home ($z = 0$) |
 | **50 cm WS2812B LED Strip (30 LED) + Polarizer Film** | 1 | Shadow-free Cross-Polarized illumination |
 | **Smartphone (60–120 fps, manual mode)** | 1 | Cross-Pol photogrammetry + 120 fps slip/tip-over tracking |

@@ -1,4 +1,10 @@
-# BaryTwin – Master Engineering Specification (V1.6 Bulletproof)
+# BaryTwin – Master Engineering Specification (V1.6)
+
+## 0. Ellenőrzött állapot és célok határa
+
+A következő fejezetek a célállapotot írják le. A tényleges szoftver szerződését és korlátait a [Spiral 6](docs/specs/spiral-6-evidence-audit.md) és a [README](README.md) rögzíti. A 3–5 perc, a teljes automatikus rekonstrukció, a valós tárgyon mért súrlódás és a fizikai pontosság még nincs igazolva. A 3D geometria, az optikai képsor, a csúszásgörbe és a súrlódási referencia soros módban is szintetikus. A tárgy kézi megfordításához csak Python-visszahívás van. A webes soros mérés egyetlen helyzetből ad becslést.
+
+Az engedélyezett Z-parancs 0–120 mm, pozitív dőléshez legalább 100 mm Z-pozíció szükséges. A 41,25 és 36,9 mm névleges CAD-eltolás. Az erősítést, a tényleges geometriát és az érzékelők tájolását be kell mérni. A középen átmenő billentőtengely ütközését és a gyártási korlátokat a [szerelési útmutató](cad/PRINT_AND_ASSEMBLY_GUIDE.md) részletezi.
 
 ## 1. Projekt Célja
 A **BaryTwin** egy ~58 000 Ft-os (budget csomagban ~39–44 000 Ft-os), 3D-nyomtatott + lézervágott asztali **Real2Sim Fizikai Digitális Iker Szkenner** és AI szoftverrendszer.
@@ -20,7 +26,7 @@ Egy 3–15 cm-es, 50–1500 g-os fizikai tárgyról 3–5 perc alatt automatikus
 
 ---
 
-## 3. Hardver & BOM (100% Gyárilag Kalibrált Digitális Szenzorok)
+## 3. Hardverterv és névleges alkatrészek
 
 | Alkatrész | Mennyiség | Szerep |
 | :--- | :---: | :--- |

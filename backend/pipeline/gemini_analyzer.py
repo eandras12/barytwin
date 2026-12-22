@@ -56,7 +56,7 @@ def _parse_strict_bool(value: Any) -> bool:
 
 
 def _offline_heuristic_analysis(twin_context: Dict[str, Any]) -> AiAnalysisResult:
-    """Deterministic engineering analysis derived strictly from measured physical twin metrics."""
+    """Deterministic engineering analysis derived from the available twin metrics."""
     profile_id = str(twin_context.get("profile_id", "unknown"))
     name = str(twin_context.get("name", "Scanned Object"))
     surface = str(twin_context.get("surface", "acrylic"))
@@ -102,18 +102,18 @@ def _offline_heuristic_analysis(twin_context: Dict[str, Any]) -> AiAnalysisResul
     else:
         object_category = "Rigid Industrial Test Specimen"
 
-    hidden_metal_alert = bool(max_anomaly_uT >= 1.5 and dipole_r2 >= 0.85)
+    hidden_metal_alert = bool(twin_context.get("dipole_pos_m") is not None and max_anomaly_uT >= 1.5 and dipole_r2 >= 0.85)
     if hidden_metal_alert:
         dx_mm = float(dipole_pos_m[0]) * 1000.0
         dy_mm = float(dipole_pos_m[1]) * 1000.0
         dz_mm = float(dipole_pos_m[2]) * 1000.0
         hidden_metal_detail = (
-            f"Ferromagnetic dipole localized at ({dx_mm:.1f}, {dy_mm:.1f}, {dz_mm:.1f}) mm "
+            f"Candidate magnetic dipole estimated at ({dx_mm:.1f}, {dy_mm:.1f}, {dz_mm:.1f}) mm "
             f"(peak {max_anomaly_uT:.1f} uT, R^2={dipole_r2:.3f})."
         )
     else:
         hidden_metal_detail = (
-            f"No significant ferromagnetic inclusion detected (peak {max_anomaly_uT:.2f} uT)."
+            f"Inconclusive magnetic signature, no reliable localization (peak {max_anomaly_uT:.2f} uT)."
         )
 
     friction_risk_level: Literal["low", "medium", "high"]
@@ -126,7 +126,7 @@ def _offline_heuristic_analysis(twin_context: Dict[str, Any]) -> AiAnalysisResul
 
     if best_grasp:
         grasp_recommendation = (
-            f"Use silicone parallel-jaw gripper at {grasp_width_mm:.1f} mm opening "
+            f"Simulated soft-finger candidate at {grasp_width_mm:.1f} mm opening "
             f"(CoM moment arm {grasp_arm_mm:.1f} mm, quality {grasp_score:.2f}); "
             + (
                 "compensate for off-center mass bias during lift."
@@ -140,11 +140,15 @@ def _offline_heuristic_analysis(twin_context: Dict[str, Any]) -> AiAnalysisResul
             "or a 3-finger enveloping gripper."
         )
 
+    fit = (
+        f"Simulated slide on {surface}: fitted mu_k={mu_k_cal:.3f} "
+        f"(CV mu_k={mu_k_cv_str}, MuJoCo RMSE {sim2real_rmse_mm:.2f} mm)."
+        if twin_context.get("slipped", slip_detected)
+        else f"No kinetic fit on {surface}. Profile prior mu_k={mu_k:.3f}."
+    )
     summary = (
-        f"{name} ({mass_g:.1f} g) exhibits a {com_xy_offset_mm:.1f} mm lateral CoM offset "
-        f"(z={com_z_mm:.1f} mm, {com_z_ratio * 100.0:.0f}% height) with {coacd_hulls} CoACD "
-        f"collision hull{'s' if coacd_hulls != 1 else ''}. On {surface}, calibrated kinetic "
-        f"friction is mu_k={mu_k_cal:.3f} (CV mu_k={mu_k_cv_str}, MuJoCo RMSE {sim2real_rmse_mm:.2f} mm)."
+        f"{name} profile ({twin_context.get('source', 'unknown')}, {mass_g:.1f} g), "
+        f"lateral CoM offset {com_xy_offset_mm:.1f} mm, height {com_z_mm:.1f} mm. {fit}"
     )
 
     notes: List[str] = [
@@ -152,7 +156,7 @@ def _offline_heuristic_analysis(twin_context: Dict[str, Any]) -> AiAnalysisResul
         f"CoACD decomposition: {coacd_hulls} convex hull(s) ({'concave geometry preserved' if concave_input else 'convex watertight body'}).",
         f"120 fps Optical Flow: {'TIP-OVER detected' if tip_over_detected else ('slip confirmed' if slip_detected else 'no-slip regime')} "
         f"(peak {peak_disp_mm:.1f} mm, mu_k_cv={mu_k_cv_str}).",
-        f"MuJoCo Sim2Real calibration: mu_k={mu_k_cal:.3f} with {sim2real_rmse_mm:.2f} mm trajectory RMSE.",
+        "Geometry, friction, camera frames and infinite-plane slide reference are synthetic.",
     ]
     if hidden_metal_alert:
         notes.append(f"Magnetic X-Ray alert: {hidden_metal_detail}")
@@ -174,7 +178,7 @@ def _build_gemini_prompt(twin_context: Dict[str, Any]) -> str:
     compact_json = json.dumps(twin_context, separators=(",", ":"), sort_keys=True)
     return (
         "You are a robotics and Real2Sim physical digital twin engineer. "
-        "Analyze the following measured physical twin telemetry JSON and return ONLY a JSON object "
+        "Respect the source and synthetic_inputs. Never present simulations as measurements. Return ONLY JSON "
         "with exact keys: object_category (str), summary (str), hidden_metal_alert (bool), "
         "hidden_metal_detail (str), grasp_recommendation (str), "
         'friction_risk_level ("low" | "medium" | "high"), engineering_notes (list of 3-5 concise strings).\n'
@@ -211,9 +215,13 @@ def analyze_digital_twin(
             resp.raise_for_status()
             body = resp.json()
 
+        if not isinstance(body, dict):
+            raise ValueError("Invalid response envelope.")
         candidates = body.get("candidates") or []
         parts = candidates[0]["content"]["parts"]
         raw_text = _strip_json_fences(str(parts[0]["text"]))
+        if clean_key in raw_text:
+            raise ValueError("Unexpected credential in response.")
         parsed = json.loads(raw_text)
         if not isinstance(parsed, dict):
             raise ValueError("Gemini response JSON is not an object.")

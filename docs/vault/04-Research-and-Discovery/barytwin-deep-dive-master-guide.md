@@ -1,6 +1,6 @@
 ---
 title: "BaryTwin — Teljes Rendszer-Kézikönyv: A Tárgy Felhelyezésétől a Kész Robot-Fájlig (Kódszintű + Laikus Útmutató & Őszinte Audit)"
-status: active
+status: archived
 last_updated: 2026-12-21
 tags: [barytwin, deep-dive, architecture, firmware, backend, frontend, audit]
 ---
@@ -8,6 +8,8 @@ tags: [barytwin, deep-dive, architecture, firmware, backend, frontend, audit]
 # BaryTwin — Teljes Rendszer-Kézikönyv (A-tól Z-ig)
 
 Vissza a központi térképhez: [[00-MOC-Project-Hub]] | Kapcsolódó: [[architecture-overview]], [[wiring-diagram]], [[crash-course-core-concepts]], [[sze-pitch-onepager-and-outreach]]
+
+> **Történeti pillanatkép a Spiral 6 előtti állapotról.** A sorszámok, tesztszámok, korábbi teljesítmény- és illeszkedési állítások nem aktuálisak. Az érvényes korlátok a [[00-MOC-Project-Hub]] oldalon és a szerelési útmutató elején találhatók.
 
 > **Hogyan olvasd ezt a dokumentumot?**
 > Ezt a kézikönyvet úgy írtuk meg, hogy **egyszerre legyen konyhanyelven érthető és mérnöki szinten pontos**. Minden egyes lépésnél négy dolgot találsz:

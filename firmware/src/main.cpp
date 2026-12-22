@@ -3,6 +3,9 @@
 
 #include "firmware_controller.h"
 
+#include <algorithm>
+#include <cerrno>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -65,9 +68,10 @@ contract::RpcResponse FirmwareController::dispatch_rpc(
     contract::RpcResponse resp{};
     resp.seq_id = req.seq_id;
 
-    // STOP always takes immediate priority regardless of current state.
+    // STOP is accepted in any state once dispatched. USB I/O is synchronous.
     if (req.cmd == CommandType::STOP) {
         motion_.emergency_stop();
+        sensors_.set_led(0, false);
         state_ = SystemState::FAULT;
         resp.status = StatusCode::EMERGENCY_STOP;
         resp.state = state_;
@@ -77,7 +81,8 @@ contract::RpcResponse FirmwareController::dispatch_rpc(
     }
 
     if (state_ == SystemState::FAULT && req.cmd != CommandType::HOME &&
-        req.cmd != CommandType::READ_SENSORS && req.cmd != CommandType::SET_LED) {
+        req.cmd != CommandType::READ_SENSORS &&
+        !(req.cmd == CommandType::SET_LED && req.led_brightness == 0)) {
         resp.status = motion_.is_homed() ? StatusCode::SENSOR_FAULT : StatusCode::NOT_HOMED;
         resp.state = state_;
         resp.sensors = capture_snapshot();
@@ -88,7 +93,20 @@ contract::RpcResponse FirmwareController::dispatch_rpc(
     switch (req.cmd) {
         case CommandType::HOME: {
             state_ = SystemState::HOMING;
-            const StatusCode st = motion_.home_all();
+            // Bound the switch search using the independent pitch reading.
+            // A stuck-low tilt switch must not authorize lowering Z while tilted.
+            const auto before = capture_snapshot();
+            constexpr float tolerance_deg = 2.0f;
+            if (!sensors_.sample_ok() || before.tilt_deg < -tolerance_deg ||
+                before.tilt_deg > contract::kMaxTiltDeg + tolerance_deg ||
+                (before.endstop_tilt_home && before.tilt_deg > tolerance_deg)) {
+                resp.status = StatusCode::SENSOR_FAULT;
+                resp.message = "home_sensor_preflight_failed";
+                break;
+            }
+            const auto search_steps = static_cast<int32_t>(
+                (before.tilt_deg + tolerance_deg) * motion::kStepsPerDegTilt);
+            const StatusCode st = motion_.home_all(search_steps);
             state_ = (st == StatusCode::OK) ? SystemState::IDLE : SystemState::FAULT;
             resp.status = st;
             resp.message = (st == StatusCode::OK) ? "homed" : "homing_failed";
@@ -99,8 +117,8 @@ contract::RpcResponse FirmwareController::dispatch_rpc(
             state_ = SystemState::TARING;
             sensors_.tare();
             state_ = SystemState::IDLE;
-            resp.status = StatusCode::OK;
-            resp.message = "tared";
+            resp.status = sensors_.is_tared() ? StatusCode::OK : StatusCode::SENSOR_FAULT;
+            resp.message = sensors_.is_tared() ? "tared" : "tare_failed";
             break;
         }
 
@@ -114,7 +132,7 @@ contract::RpcResponse FirmwareController::dispatch_rpc(
             } else if (st == StatusCode::NOT_HOMED) {
                 resp.message = "home_required";
             } else {
-                resp.message = "tilt_out_of_range_0_40_deg";
+                resp.message = "tilt_range_speed_or_z_park_violation";
             }
             break;
         }
@@ -129,7 +147,7 @@ contract::RpcResponse FirmwareController::dispatch_rpc(
             } else if (st == StatusCode::NOT_HOMED) {
                 resp.message = "home_required";
             } else {
-                resp.message = "rotate_out_of_range_neg360_360_deg";
+                resp.message = "rotate_range_or_speed_violation";
             }
             break;
         }
@@ -144,7 +162,7 @@ contract::RpcResponse FirmwareController::dispatch_rpc(
             } else if (st == StatusCode::NOT_HOMED) {
                 resp.message = "home_required";
             } else {
-                resp.message = "z_out_of_range_0_180_mm";
+                resp.message = "z_range_speed_or_tilt_violation";
             }
             break;
         }
@@ -167,12 +185,24 @@ contract::RpcResponse FirmwareController::dispatch_rpc(
             break;
         }
 
-        case CommandType::STOP:
+        default:
+            resp.status = StatusCode::INVALID_COMMAND;
+            resp.message = "unknown_command";
             break;
     }
 
-    resp.state = state_;
     resp.sensors = capture_snapshot();
+    if (resp.status == StatusCode::OK && !sensors_.sample_ok()) {
+        resp.status = StatusCode::SENSOR_FAULT;
+        resp.message = "invalid_sensor_sample";
+    }
+    if (resp.status == StatusCode::ENDSTOP_TRIGGERED || resp.status == StatusCode::SENSOR_FAULT) {
+        if (resp.status == StatusCode::ENDSTOP_TRIGGERED) resp.message = "endstop_fault";
+        motion_.emergency_stop();
+        sensors_.set_led(0, false);
+        state_ = SystemState::FAULT;
+    }
+    resp.state = state_;
     return resp;
 }
 
@@ -224,140 +254,144 @@ std::string format_response_ndjson(const contract::RpcResponse& resp) {
 
 namespace {
 
-bool extract_json_string(std::string_view json, std::string_view key, std::string_view& out) noexcept {
-    std::string pattern = "\"";
-    pattern.append(key);
-    pattern.append("\"");
-    const std::size_t kpos = json.find(pattern);
-    if (kpos == std::string_view::npos) return false;
-    const std::size_t colon = json.find(':', kpos + pattern.size());
-    if (colon == std::string_view::npos) return false;
-    const std::size_t q1 = json.find('"', colon + 1);
-    if (q1 == std::string_view::npos) return false;
-    const std::size_t q2 = json.find('"', q1 + 1);
-    if (q2 == std::string_view::npos) return false;
-    out = json.substr(q1 + 1, q2 - q1 - 1);
-    return true;
-}
+// Restricted, flat NDJSON protocol: no recursion, dynamic allocation or substring
+// searches. Only the exact ASCII names in the contract are accepted.
+struct Cursor {
+    std::string_view input;
 
-bool extract_json_number(std::string_view json, std::string_view key, double& out) noexcept {
-    std::string pattern = "\"";
-    pattern.append(key);
-    pattern.append("\"");
-    const std::size_t kpos = json.find(pattern);
-    if (kpos == std::string_view::npos) return false;
-    const std::size_t colon = json.find(':', kpos + pattern.size());
-    if (colon == std::string_view::npos) return false;
-    std::size_t pos = colon + 1;
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
-    if (pos >= json.size()) return false;
-    char numbuf[48];
-    std::size_t nlen = 0;
-    while (pos + nlen < json.size() && nlen < sizeof(numbuf) - 1) {
-        const char c = json[pos + nlen];
-        if ((c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E') {
-            numbuf[nlen++] = c;
-        } else {
-            break;
+    bool take(char c) noexcept {
+        if (input.empty() || input.front() != c) return false;
+        input.remove_prefix(1);
+        return true;
+    }
+
+    void spaces() noexcept {
+        while (take(' ') || take('\t')) {}
+    }
+
+    bool identifier(std::string_view& token) noexcept {
+        if (!take('"')) return false;
+        const auto end = input.find('"');
+        if (end == std::string_view::npos) return false;
+        token = input.substr(0, end);
+        input.remove_prefix(end + 1);
+        return true;
+    }
+
+    bool digits() noexcept {
+        const auto len = input.size();
+        while (!input.empty() && input.front() >= '0' && input.front() <= '9') {
+            input.remove_prefix(1);
         }
+        return input.size() != len;
     }
-    if (nlen == 0) return false;
-    numbuf[nlen] = '\0';
-    char* endptr = nullptr;
-    const double val = std::strtod(numbuf, &endptr);
-    if (endptr == numbuf || !std::isfinite(val)) return false;
-    out = val;
-    return true;
-}
 
-bool extract_json_bool(std::string_view json, std::string_view key, bool& out) noexcept {
-    std::string pattern = "\"";
-    pattern.append(key);
-    pattern.append("\"");
-    const std::size_t kpos = json.find(pattern);
-    if (kpos == std::string_view::npos) return false;
-    const std::size_t colon = json.find(':', kpos + pattern.size());
-    if (colon == std::string_view::npos) return false;
-    std::size_t pos = colon + 1;
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
-    if (json.substr(pos).starts_with("true")) {
-        out = true;
-        return true;
+    bool number(double& value, bool integer) noexcept {
+        const auto start = input;
+        take('-');
+        if (!take('0') && !digits()) return false;
+        if (!integer) {
+            if (take('.') && !digits()) return false;
+            if (take('e') || take('E')) {
+                if (!take('+')) take('-');
+                if (!digits()) return false;
+            }
+        }
+        const auto size = start.size() - input.size();
+        char buffer[48]{};
+        if (size >= sizeof(buffer)) return false;
+        std::memcpy(buffer, start.data(), size);
+        errno = 0;
+        char* end = nullptr;
+        value = std::strtod(buffer, &end);
+        return end == buffer + size && errno != ERANGE && std::isfinite(value) &&
+               std::fabs(value) <= FLT_MAX && (value == 0 || std::fabs(value) >= FLT_MIN);
     }
-    if (json.substr(pos).starts_with("false")) {
-        out = false;
-        return true;
-    }
-    return false;
-}
+};
 
 }  // namespace
 
 bool parse_request_ndjson(std::string_view line, contract::RpcRequest& out) noexcept {
-    if (line.empty() || line.size() > contract::kMaxFrameBytes) {
-        return false;
-    }
-    out = contract::RpcRequest{};
-    double seq_val = 0.0;
-    if (extract_json_number(line, "seq", seq_val) && seq_val >= 0.0) {
-        out.seq_id = (seq_val >= static_cast<double>(UINT32_MAX))
-                         ? UINT32_MAX
-                         : static_cast<uint32_t>(seq_val);
-    }
-    std::string_view cmd_sv{};
-    if (!extract_json_string(line, "cmd", cmd_sv)) {
-        return false;
-    }
     using contract::CommandType;
-    if (cmd_sv == "HOME") {
-        out.cmd = CommandType::HOME;
-    } else if (cmd_sv == "TARE") {
-        out.cmd = CommandType::TARE;
-    } else if (cmd_sv == "MOVE_TILT") {
-        out.cmd = CommandType::MOVE_TILT;
-    } else if (cmd_sv == "MOVE_ROTATE") {
-        out.cmd = CommandType::MOVE_ROTATE;
-    } else if (cmd_sv == "MOVE_Z") {
-        out.cmd = CommandType::MOVE_Z;
-    } else if (cmd_sv == "READ_SENSORS") {
-        out.cmd = CommandType::READ_SENSORS;
-    } else if (cmd_sv == "SET_LED") {
-        out.cmd = CommandType::SET_LED;
-    } else if (cmd_sv == "STOP") {
-        out.cmd = CommandType::STOP;
-    } else {
-        return false;
-    }
+    out = {};
+    if (!line.empty() && line.back() == '\n') line.remove_suffix(1);
+    if (line.size() >= contract::kMaxFrameBytes) return false;
+    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
 
-    double num = 0.0;
-    if (extract_json_number(line, "target_deg", num)) {
-        out.target_deg = static_cast<float>(num);
-    }
-    if (extract_json_number(line, "target_mm", num)) {
-        out.target_mm = static_cast<float>(num);
-    }
-    if (extract_json_number(line, "speed_deg_per_s", num)) {
-        out.speed_deg_per_s = static_cast<float>(num);
-    }
-    if (extract_json_number(line, "speed_mm_per_s", num)) {
-        out.speed_mm_per_s = static_cast<float>(num);
-    }
-    if (extract_json_number(line, "led_brightness", num) ||
-        extract_json_number(line, "brightness", num)) {
-        if (num < -32768.0) {
-            out.led_brightness = -1;
-        } else if (num > 32767.0) {
-            out.led_brightness = 256;
+    Cursor c{line};
+    c.spaces();
+    if (!c.take('{')) return false;
+    enum Field : unsigned {
+        Seq = 1, Cmd = 2, Degrees = 4, Millimeters = 8, AngularSpeed = 16,
+        LinearSpeed = 32, Brightness = 64, CrossPol = 128
+    };
+    unsigned seen = 0;
+    std::string_view command;
+    do {
+        c.spaces();
+        std::string_view key;
+        if (!c.identifier(key)) return false;
+        c.spaces();
+        if (!c.take(':')) return false;
+        c.spaces();
+        Field field;
+        if (key == "seq") field = Seq;
+        else if (key == "cmd") field = Cmd;
+        else if (key == "target_deg") field = Degrees;
+        else if (key == "target_mm") field = Millimeters;
+        else if (key == "speed_deg_per_s") field = AngularSpeed;
+        else if (key == "speed_mm_per_s") field = LinearSpeed;
+        else if (key == "led_brightness" || key == "brightness") field = Brightness;
+        else if (key == "led_cross_pol" || key == "cross_pol") field = CrossPol;
+        else return false;
+        if (seen & field) return false;
+        seen |= field;
+
+        if (field == Cmd) {
+            if (!c.identifier(command)) return false;
+        } else if (field == CrossPol) {
+            if (c.input.substr(0, 4) == "true") out.led_cross_pol = true;
+            else if (c.input.substr(0, 5) == "false") out.led_cross_pol = false;
+            else return false;
+            c.input.remove_prefix(out.led_cross_pol ? 4 : 5);
         } else {
-            out.led_brightness = static_cast<int16_t>(std::lround(num));
+            double n;
+            if (!c.number(n, field == Seq || field == Brightness)) return false;
+            if (field == Seq) {
+                if (n < 0 || n > UINT32_MAX) return false;
+                out.seq_id = static_cast<uint32_t>(n);
+            } else if (field == Brightness) {
+                out.led_brightness = static_cast<int16_t>(std::clamp(n, -1.0, 256.0));
+            } else if (field == Degrees) out.target_deg = static_cast<float>(n);
+            else if (field == Millimeters) out.target_mm = static_cast<float>(n);
+            else if (field == AngularSpeed) out.speed_deg_per_s = static_cast<float>(n);
+            else if (field == LinearSpeed) out.speed_mm_per_s = static_cast<float>(n);
+        }
+        c.spaces();
+    } while (c.take(','));
+    if (!c.take('}')) return false;
+    c.spaces();
+    if (!c.input.empty() || (seen & (Seq | Cmd)) != (Seq | Cmd)) return false;
+
+    const unsigned args = seen & ~(Seq | Cmd);
+    for (CommandType cmd : {CommandType::HOME, CommandType::TARE, CommandType::MOVE_TILT,
+                            CommandType::MOVE_ROTATE, CommandType::MOVE_Z, CommandType::STOP,
+                            CommandType::READ_SENSORS, CommandType::SET_LED}) {
+        if (command != contract::to_string(cmd)) continue;
+        out.cmd = cmd;
+        switch (cmd) {
+            case CommandType::MOVE_TILT:
+            case CommandType::MOVE_ROTATE:
+                return args == Degrees || args == (Degrees | AngularSpeed);
+            case CommandType::MOVE_Z:
+                return args == Millimeters || args == (Millimeters | LinearSpeed);
+            case CommandType::SET_LED:
+                return args == Brightness || args == (Brightness | CrossPol);
+            default:
+                return args == 0;
         }
     }
-    bool bval = true;
-    if (extract_json_bool(line, "led_cross_pol", bval) ||
-        extract_json_bool(line, "cross_pol", bval)) {
-        out.led_cross_pol = bval;
-    }
-    return true;
+    return false;
 }
 
 std::string handle_ndjson_line(FirmwareController& controller, std::string_view line) {
@@ -366,12 +400,7 @@ std::string handle_ndjson_line(FirmwareController& controller, std::string_view 
     if (parse_request_ndjson(line, req)) {
         resp = controller.dispatch_rpc(req);
     } else {
-        double seq_val = 0.0;
-        if (extract_json_number(line, "seq", seq_val) && seq_val >= 0.0) {
-            resp.seq_id = (seq_val >= static_cast<double>(UINT32_MAX))
-                              ? UINT32_MAX
-                              : static_cast<uint32_t>(seq_val);
-        }
+        resp.seq_id = req.seq_id;
         resp.status = contract::StatusCode::INVALID_COMMAND;
         resp.state = controller.state();
         resp.message = "invalid_ndjson_request";
@@ -404,7 +433,7 @@ void loop() {
     // Bounded NDJSON line reader with true overflow latch (discards oversized frames until '\n')
     while (Serial.available() > 0) {
         const int ch = Serial.read();
-        if (ch < 0 || ch == '\r') continue;
+        if (ch < 0) continue;
         if (ch == twinforge::contract::kFrameDelimiter) {
             if (g_rx_overflow) {
                 g_rx_overflow = false;

@@ -16,7 +16,7 @@ interface LayerDef {
 }
 
 export function LayerSwitcher({ layers, onToggle, twin }: LayerSwitcherProps) {
-  const comErr = twin ? `${twin.physics_com.cross_validation_error_mm.toFixed(2)}mm` : undefined;
+  const comErr = twin?.physics_com.cross_validation_error_mm != null ? `${twin.physics_com.cross_validation_error_mm.toFixed(2)}mm` : undefined;
   const dipoleInfo = twin ? `${twin.magnetic_xray.max_anomaly_uT.toFixed(0)}µT` : undefined;
   const graspInfo = twin?.grasp_synthesis.best_grasp
     ? `${(twin.grasp_synthesis.best_grasp.quality_score * 100).toFixed(0)}%`

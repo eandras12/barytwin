@@ -1,9 +1,8 @@
-"""2-finger parallel-jaw Force-Closure grasp synthesis.
+"""Rank antipodal two-finger grasps using a soft-finger contact model.
 
-Samples opposing surface point pairs (p1, p2) with outward normals (n1, n2)
-from the object's watertight triangular mesh, verifies 3D Coulomb friction cone
-Force-Closure using silicone gripper mu_s, and ranks candidates by friction
-margin + minimal perpendicular moment arm to the measured 3D Center of Mass.
+The force_closure flag assumes positive torsional resistance from deformable
+pads. Two point contacts alone cannot resist torque about the grasp axis.
+This geometric test does not certify motor force or gripper-body clearance.
 """
 
 from __future__ import annotations
@@ -14,10 +13,12 @@ from typing import List, Sequence, Tuple
 import numpy as np
 
 from backend.models import GeometryData, GraspCandidate, GraspSynthesisResult, SurfaceType
+from backend.pipeline.vision_mesh import _ensure_outward_trimesh
 
 MIN_GRIPPER_WIDTH_M = 0.010
 MAX_GRIPPER_WIDTH_M = 0.140
 MIN_CLEARANCE_Z_M = 0.002
+MAX_CONTACT_SAMPLES = 512
 
 
 def _sample_surface_points(
@@ -70,40 +71,29 @@ def _sample_surface_points(
     return np.array(points, dtype=float), np.array(normals, dtype=float)
 
 
-def _points_inside_mesh_winding(
-    points: np.ndarray,
-    vertices: np.ndarray,
-    faces: np.ndarray,
-) -> np.ndarray:
-    """Vectorized 3D solid-angle winding number test (Van Oosterom & Strackee 1983).
+def _unobstructed_chord(p1: np.ndarray, p2: np.ndarray, triangles: np.ndarray) -> bool:
+    """Reject extra surface crossings along the entire finger approach line.
 
-    Returns boolean mask where True indicates point lies strictly inside a watertight
-    outward-oriented triangular mesh (zero external dependencies).
+    The inward contact directions already place both ends within the solid.
+    A third intersection indicates an air gap or an obstructed approach.
+    Möller–Trumbore line/triangle intersections avoid missing thin slots
+    between a fixed set of sample points.
     """
-    v0 = vertices[faces[:, 0]]  # (F, 3)
-    v1 = vertices[faces[:, 1]]
-    v2 = vertices[faces[:, 2]]
-    out = np.zeros(len(points), dtype=bool)
-    chunk_size = 512
-    for start in range(0, len(points), chunk_size):
-        q = points[start : start + chunk_size]  # (B, 3)
-        a = v0[None, :, :] - q[:, None, :]  # (B, F, 3)
-        b = v1[None, :, :] - q[:, None, :]
-        c = v2[None, :, :] - q[:, None, :]
-        la = np.linalg.norm(a, axis=2)
-        lb = np.linalg.norm(b, axis=2)
-        lc = np.linalg.norm(c, axis=2)
-        num = np.sum(a * np.cross(b, c), axis=2)
-        den = (
-            la * lb * lc
-            + np.sum(a * b, axis=2) * lc
-            + np.sum(b * c, axis=2) * la
-            + np.sum(c * a, axis=2) * lb
-        )
-        omega = 2.0 * np.arctan2(num, den)
-        winding = np.sum(omega, axis=1) / (4.0 * np.pi)
-        out[start : start + chunk_size] = np.abs(winding) > 0.5
-    return out
+    v0, v1, v2 = triangles
+    e1, e2 = v1 - v0, v2 - v0
+    direction = p2 - p1
+    offset = p1 - v0
+    h = np.cross(direction, e2)
+    det = np.sum(e1 * h, axis=1)
+    nonparallel = np.abs(det) > 1e-16
+    inv = np.divide(1.0, det, out=np.zeros_like(det), where=nonparallel)
+    q = np.cross(offset, e1)
+    u = inv * np.sum(offset * h, axis=1)
+    v = inv * np.sum(direction * q, axis=1)
+    t = inv * np.sum(e2 * q, axis=1)
+    hit = nonparallel & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1.0 + 1e-9)
+    extra = (np.abs(t) > 1e-7) & (np.abs(t - 1.0) > 1e-7)
+    return not np.any(hit & extra)
 
 
 def synthesize_grasps(
@@ -119,13 +109,25 @@ def synthesize_grasps(
     vertices = np.array(geometry.vertices, dtype=float)
     faces = np.array(geometry.faces, dtype=int)
     com = np.array(com_m, dtype=float)
-    max_dim = max(float(max(geometry.dimensions_m)), 0.02)
+    if not math.isfinite(mu_s) or mu_s < 0:
+        raise ValueError("Gripper friction must be finite and non-negative.")
+    if not 0 < min_width_m <= max_width_m or not math.isfinite(max_width_m) or top_k < 1:
+        raise ValueError("Invalid gripper opening or candidate count.")
+    if com.shape != (3,) or not np.isfinite(com).all():
+        raise ValueError("Expected finite 3D CoM coordinates.")
+    tm = _ensure_outward_trimesh(vertices, faces, process=False)
+    faces = np.asarray(tm.faces)
+    max_dim = float(tm.extents.max())
 
     alpha_max = math.atan(mu_s)
     alpha_max_deg = math.degrees(alpha_max)
     cos_alpha_max = math.cos(alpha_max)
 
     pts, norms = _sample_surface_points(vertices, faces)
+    # Bound the quadratic pair array for voxel and photogrammetry meshes.
+    if len(pts) > MAX_CONTACT_SAMPLES:
+        indices = np.linspace(0, len(pts) - 1, num=MAX_CONTACT_SAMPLES, dtype=int)
+        pts, norms = pts[indices], norms[indices]
     n_pts = pts.shape[0]
     if n_pts < 2:
         return GraspSynthesisResult(
@@ -165,13 +167,13 @@ def synthesize_grasps(
 
     u = diff / widths[:, None]  # unit vector from p1 -> p2
 
-    # 3D Coulomb friction cone Force-Closure:
-    # angle(u, -n1) <= alpha_max  <=>  dot(u, -n1) >= cos(alpha_max)
-    # angle(-u, -n2) <= alpha_max <=>  dot(u,  n2) >= cos(alpha_max)
+    # Strictly inside both Coulomb cones for positive friction margin:
+    # angle(u, -n1) < alpha_max  <=>  dot(u, -n1) > cos(alpha_max)
+    # angle(-u, -n2) < alpha_max <=>  dot(u,  n2) > cos(alpha_max)
     cos_a1 = np.sum(u * (-n1), axis=1)
     cos_a2 = np.sum(u * n2, axis=1)
 
-    fc_mask = (cos_a1 >= cos_alpha_max) & (cos_a2 >= cos_alpha_max)
+    fc_mask = (cos_a1 > cos_alpha_max + 1e-9) & (cos_a2 > cos_alpha_max + 1e-9)
     if not np.any(fc_mask):
         return GraspSynthesisResult(
             gripper_surface=gripper_surface,
@@ -190,50 +192,14 @@ def synthesize_grasps(
     cos_a1 = np.clip(cos_a1[fc_mask], -1.0, 1.0)
     cos_a2 = np.clip(cos_a2[fc_mask], -1.0, 1.0)
 
-    # Verify interior containment along p1 -> p2 so concave meshes (e.g. L-bracket)
-    # do not produce grasps whose connecting chord passes through empty air.
-    if len(p1) > 0:
-        fracs = np.array([0.15, 0.35, 0.50, 0.65, 0.85], dtype=float)
-        chord_pts = p1[:, None, :] + fracs[None, :, None] * (p2 - p1)[:, None, :]
-        inside = _points_inside_mesh_winding(
-            chord_pts.reshape(-1, 3), vertices, faces
-        ).reshape(len(p1), len(fracs))
-        solid_mask = np.all(inside, axis=1)
-        if not np.any(solid_mask):
-            return GraspSynthesisResult(
-                gripper_surface=gripper_surface,
-                mu_s=mu_s,
-                friction_cone_half_angle_deg=round(alpha_max_deg, 3),
-                candidates=[],
-                best_grasp=None,
-            )
-        p1 = p1[solid_mask]
-        p2 = p2[solid_mask]
-        n1 = n1[solid_mask]
-        n2 = n2[solid_mask]
-        u = u[solid_mask]
-        widths = widths[solid_mask]
-        cos_a1 = cos_a1[solid_mask]
-        cos_a2 = cos_a2[solid_mask]
-
     # Perpendicular moment arm d_perp from CoM to the grasp axis
     v = com[None, :] - p1
     proj_t = np.sum(v * u, axis=1)
     perp_vec = v - proj_t[:, None] * u
     d_perp = np.linalg.norm(perp_vec, axis=1)
 
-    # Prefer grasps where the CoM projects between the two finger pads
+    # Keep grasps where the CoM projects between the two finger pads.
     between_mask = (proj_t >= 0.05 * widths) & (proj_t <= 0.95 * widths)
-    if np.any(between_mask):
-        p1 = p1[between_mask]
-        p2 = p2[between_mask]
-        n1 = n1[between_mask]
-        n2 = n2[between_mask]
-        u = u[between_mask]
-        widths = widths[between_mask]
-        cos_a1 = cos_a1[between_mask]
-        cos_a2 = cos_a2[between_mask]
-        d_perp = d_perp[between_mask]
 
     alpha1 = np.arccos(cos_a1)
     alpha2 = np.arccos(cos_a2)
@@ -244,6 +210,7 @@ def synthesize_grasps(
     quality = 0.45 * friction_margin + 0.55 * com_score
 
     order = np.argsort(-quality)
+    order = order[between_mask[order]]
 
     # Select top_k spatially diverse candidates
     selected: List[GraspCandidate] = []
@@ -251,6 +218,7 @@ def synthesize_grasps(
     selected_axes: List[np.ndarray] = []
     min_mid_sep = 0.008  # 8 mm spatial separation for diversity
 
+    triangles = vertices[faces].transpose(1, 0, 2)
     for idx in order:
         mid = 0.5 * (p1[idx] + p2[idx])
         axis = u[idx]
@@ -262,6 +230,8 @@ def synthesize_grasps(
                 too_close = True
                 break
         if too_close:
+            continue
+        if not _unobstructed_chord(p1[idx], p2[idx], triangles):
             continue
 
         selected_mids.append(mid)

@@ -19,6 +19,10 @@ from backend.hardware.mock_hardware import (
 )
 from backend.models import DipoleEstimate, MagneticSample, MagneticXrayResult
 
+# Match the inspector's minimum fit quality. A heatmap may be useful even
+# when one dipole does not explain the field well enough to report a location.
+MIN_DIPOLE_R2 = 0.85
+
 
 def _linear_moment_estimate(
     positions_m: np.ndarray,
@@ -48,16 +52,30 @@ def localize_magnetic_dipole(
     true_dipole_pos_m: Optional[Sequence[float]] = None,
 ) -> MagneticXrayResult:
     """Build cylindrical magnetic heatmap and fit single 3D magnetic dipole."""
-    if not raw_samples:
-        raise ValueError("Cannot localize magnetic dipole from empty sample set.")
+    if not np.isfinite(sensor_radius_m) or sensor_radius_m <= 0.0:
+        raise ValueError("Expected a finite positive sensor radius.")
+    if len(raw_samples) < 4:
+        raise ValueError("A cylindrical scan needs at least four distinct positions.")
 
     positions_m = np.array([s.pos_body_m for s in raw_samples], dtype=float)
     b_obs_T = np.array([s.delta_b_body_T for s in raw_samples], dtype=float)
+    if (
+        positions_m.shape != (len(raw_samples), 3)
+        or b_obs_T.shape != positions_m.shape
+        or not np.isfinite(positions_m).all()
+        or not np.isfinite(b_obs_T).all()
+        or not all(np.isfinite(s.phi_deg) and np.isfinite(s.z_m) for s in raw_samples)
+    ):
+        raise ValueError("Expected finite 3D magnetic samples.")
+    if not np.allclose(np.linalg.norm(positions_m[:, :2], axis=1), sensor_radius_m, atol=1e-6):
+        raise ValueError("Sensor positions do not match the scan radius.")
+    if np.linalg.matrix_rank(positions_m - positions_m[0], tol=1e-7) < 3:
+        raise ValueError("A cylindrical scan needs distinct azimuths and heights.")
     b_mag_T = np.linalg.norm(b_obs_T, axis=1)
 
     api_samples: List[MagneticSample] = []
     for sample, mag_T in zip(raw_samples, b_mag_T):
-        delta_uT = sample.delta_b_body_T * 1e6
+        delta_uT = np.asarray(sample.delta_b_body_T) * 1e6
         api_samples.append(
             MagneticSample(
                 phi_deg=sample.phi_deg,
@@ -67,6 +85,20 @@ def localize_magnetic_dipole(
                 magnitude_uT=round(float(mag_T * 1e6), 4),
             )
         )
+
+    def result(dipole: Optional[DipoleEstimate]) -> MagneticXrayResult:
+        return MagneticXrayResult(
+            sensor_radius_m=round(sensor_radius_m, 6),
+            samples=api_samples,
+            dipole=dipole,
+            max_anomaly_uT=round(float(b_mag_T.max() * 1e6), 4),
+        )
+
+    ss_tot = float(np.sum((b_obs_T - np.mean(b_obs_T, axis=0, keepdims=True)) ** 2))
+    if ss_tot <= 1e-30 or float(b_mag_T.max()) < 1e-10:
+        # R² is undefined for a constant field. Never report a fitted location
+        # for a signal below the 0.0001 µT resolution of the returned samples.
+        return result(None)
 
     # Singularity-safe bounds strictly inside the cylindrical sensor trajectory:
     # inscribed square half-side (0.85 / sqrt(2)) guarantees r_xy <= 0.85 * R_s even at corners.
@@ -108,11 +140,10 @@ def localize_magnetic_dipole(
 
     # Fallback multi-start from cylinder center if primary fit is suboptimal
     b_pred_primary = dipole_field_T(positions_m, best_sol.x[:3], best_sol.x[3:])
-    ss_tot = float(np.sum((b_obs_T - np.mean(b_obs_T, axis=0, keepdims=True)) ** 2))
     ss_res_primary = float(np.sum((b_obs_T - b_pred_primary) ** 2))
-    r2_primary = 1.0 - ss_res_primary / ss_tot if ss_tot > 1e-30 else 1.0
+    r2_primary = 1.0 - ss_res_primary / ss_tot
 
-    if r2_primary < 0.95:
+    if not best_sol.success or r2_primary < 0.95:
         p_init_center = np.array([0.0, 0.0, 0.5 * z_max], dtype=float)
         m_init_center = _linear_moment_estimate(positions_m, b_obs_T, p_init_center)
         x0_center = np.concatenate([p_init_center, m_init_center])
@@ -126,15 +157,20 @@ def localize_magnetic_dipole(
             xtol=1e-12,
             gtol=1e-12,
         )
-        if alt_sol.cost < best_sol.cost:
+        if alt_sol.success and (not best_sol.success or alt_sol.cost < best_sol.cost):
             best_sol = alt_sol
+
+    if not best_sol.success or not np.isfinite(best_sol.x).all():
+        raise RuntimeError("Magnetic dipole optimization did not converge.")
 
     pos_est = best_sol.x[:3]
     moment_est = best_sol.x[3:]
     b_pred = dipole_field_T(positions_m, pos_est, moment_est)
 
     ss_res = float(np.sum((b_obs_T - b_pred) ** 2))
-    r2 = max(0.0, min(1.0, 1.0 - ss_res / ss_tot)) if ss_tot > 1e-30 else 1.0
+    r2 = 1.0 - ss_res / ss_tot
+    if not np.isfinite(r2) or r2 < MIN_DIPOLE_R2:
+        return result(None)
     rmse_uT = float(np.sqrt(np.mean((b_obs_T - b_pred) ** 2)) * 1e6)
 
     pos_err_mm: Optional[float] = None
@@ -150,9 +186,4 @@ def localize_magnetic_dipole(
         position_error_mm=pos_err_mm,
     )
 
-    return MagneticXrayResult(
-        sensor_radius_m=round(sensor_radius_m, 6),
-        samples=api_samples,
-        dipole=dipole,
-        max_anomaly_uT=round(float(b_mag_T.max() * 1e6), 4),
-    )
+    return result(dipole)

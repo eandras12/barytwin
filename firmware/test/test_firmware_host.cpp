@@ -145,6 +145,20 @@ void test_motion_controller() {
     expect_true(mc.move_tilt_deg(std::numeric_limits<float>::quiet_NaN()) == StatusCode::OUT_OF_RANGE,
                 "NaN tilt -> OUT_OF_RANGE");
 
+    // CAD travel and interlock: Z must be high before tilting.
+    expect_true(mc.move_z_mm(120.01f) == StatusCode::OUT_OF_RANGE, "Z exceeds CAD envelope");
+    expect_true(mc.move_z_mm(120.0f) == StatusCode::OK, "Z at upper bound");
+    expect_true(mc.move_z_mm(99.9f) == StatusCode::OK, "Z lowered while level");
+    expect_true(mc.move_tilt_deg(1) == StatusCode::OUT_OF_RANGE, "cannot tilt below park");
+    expect_true(mc.move_z_mm(100.0f) == StatusCode::OK, "Z at minimum park");
+    expect_true(mc.move_tilt_deg(40) == StatusCode::OK && mc.tilt_deg() <= 40.0f,
+                "step rounding never exceeds tilt limit");
+    expect_true(mc.move_z_mm(99.99f) == StatusCode::OUT_OF_RANGE && mc.z_mm() == 100.0f,
+                "cannot lower Z while tilted");
+    expect_true(mc.move_tilt_deg(0.0f) == StatusCode::OK, "return to level");
+    expect_true(mc.move_z_mm(1, 0) == StatusCode::OUT_OF_RANGE, "reject zero speed");
+    expect_true(mc.move_rotate_deg(20, -1) == StatusCode::OUT_OF_RANGE, "reject negative speed");
+    expect_true(mc.move_tilt_deg(20, NAN) == StatusCode::OUT_OF_RANGE, "reject NaN speed");
     // Valid moves after HOME
     expect_true(mc.move_tilt_deg(15.0f, 10.0f) == StatusCode::OK, "tilt 15 deg OK");
     expect_near(mc.tilt_deg(), 15.0f, 1e-4f, "tilt_deg updated to 15.0");
@@ -159,6 +173,8 @@ void test_motion_controller() {
     expect_near(mc.rotation_deg(), -90.0f, 1e-4f, "rotation_deg updated to -90.0");
     expect_true(mc.last_profile().direction == -1, "rotate -90 deg uses negative direction");
 
+    expect_true(mc.move_tilt_deg(0) == StatusCode::OK && mc.move_z_mm(0) == StatusCode::OK,
+                "level before lowering Z");
     expect_true(mc.move_z_mm(45.0f, 20.0f) == StatusCode::OK, "z 45 mm OK");
     expect_near(mc.z_mm(), 45.0f, 1e-4f, "z_mm updated to 45.0");
     expect_true(mc.last_profile().total_steps == 18000, "z 45 mm == 18000 steps");
@@ -287,6 +303,7 @@ void test_firmware_controller_rpc_and_ndjson() {
     expect_true(fw.sensors().led_brightness() == 220 && fw.sensors().led_cross_pol(),
                 "RPC SET_LED updates SensorHub LED state");
 
+    expect_true(fw.motion().move_z_mm(106.9f) == StatusCode::OK, "park before tilt");
     // 4. MOVE_TILT (20 deg -> exact quantized step position 533 / 26.666667 = 19.9875 deg, <= 0.5 step)
     req.seq_id = 4;
     req.cmd = CommandType::MOVE_TILT;
@@ -310,10 +327,10 @@ void test_firmware_controller_rpc_and_ndjson() {
     // 6. MOVE_Z
     req.seq_id = 6;
     req.cmd = CommandType::MOVE_Z;
-    req.target_mm = 75.0f;
+    req.target_mm = 110.0f;
     resp = fw.dispatch_rpc(req);
-    expect_true(resp.status == StatusCode::OK, "RPC MOVE_Z 75 mm -> OK");
-    expect_near(resp.sensors.z_mm, 75.0f, 1e-4f, "RPC MOVE_Z updates snapshot z_mm");
+    expect_true(resp.status == StatusCode::OK, "RPC MOVE_Z 110 mm -> OK");
+    expect_near(resp.sensors.z_mm, 110.0f, 1e-4f, "RPC MOVE_Z updates snapshot z_mm");
 
     // 7. READ_SENSORS + NDJSON serialization
     req.seq_id = 7;
@@ -349,6 +366,16 @@ void test_firmware_controller_rpc_and_ndjson() {
     resp = fw.dispatch_rpc(req);
     expect_true(resp.status == StatusCode::NOT_HOMED,
                 "RPC MOVE_TILT after STOP -> NOT_HOMED");
+
+    expect_true(fw.sensors().led_brightness() == 0, "STOP disables LEDs");
+    req.cmd = CommandType::SET_LED;
+    expect_true(fw.dispatch_rpc(req).status == StatusCode::NOT_HOMED, "FAULT blocks LED activation");
+    req.led_brightness = 0;
+    expect_true(fw.dispatch_rpc(req).status == StatusCode::OK, "FAULT accepts LED off");
+    req.cmd = CommandType::TARE;
+    expect_true(fw.dispatch_rpc(req).status == StatusCode::NOT_HOMED, "FAULT blocks TARE");
+    req.cmd = CommandType::HOME;
+    expect_true(fw.dispatch_rpc(req).status == StatusCode::OK, "explicit HOME recovers from STOP");
 
     // 9. NDJSON request parser round-trip (matches serial_bridge.py wire format)
     RpcRequest parsed{};
@@ -418,6 +445,7 @@ void test_firmware_controller_rpc_and_ndjson() {
     MotionController mc_cap{};
     mc_cap.init_gpio();
     expect_true(mc_cap.home_all() == StatusCode::OK, "mc_cap home_all OK");
+    expect_true(mc_cap.move_z_mm(106.9f) == StatusCode::OK, "park before tilt cap test");
     expect_true(mc_cap.move_tilt_deg(10.0f, 9999.0f) == StatusCode::OK, "excessive tilt speed clamped safely");
     expect_true(mc_cap.last_profile().peak_rate_sps <= kMaxTiltSpeedDegPerS * kStepsPerDegTilt + 1.0f,
                 "tilt peak_rate_sps respects kMaxTiltSpeedDegPerS cap");
@@ -431,18 +459,18 @@ void test_firmware_controller_rpc_and_ndjson() {
     expect_true(z_home_start_mm_s <= 3.0f && z_home_start_mm_s >= 1.0f,
                 "cold-start Z homing initial speed is gentle (1..3 mm/s)");
     expect_true(z_home_run_mm_s <= kMaxZSpeedMmPerS && z_home_run_mm_s >= 8.0f,
-                "ramped Z homing cruise speed clears 180mm within HOME timeout");
+                "ramped Z homing cruise speed clears 120mm within HOME timeout");
     expect_true(compute_z_homing_half_period_us(0) == kHomingZStartHalfPeriodUs,
                 "Z homing ramp starts at kHomingZStartHalfPeriodUs");
     expect_true(compute_z_homing_half_period_us(kHomingZRampSteps) == kHomingZRunHalfPeriodUs,
                 "Z homing ramp reaches kHomingZRunHalfPeriodUs");
-    // Total time for full 180 mm (72000 steps) Z-homing must stay comfortably below 35s backend timeout
+    // Total pulse time for full Z travel at the CAD limit
     double total_z_home_s = 0.0;
-    for (int32_t st = 0; st < 72000; ++st) {
+    for (int32_t st = 0; st < kMaxZHomingSteps; ++st) {
         total_z_home_s += 2.0 * static_cast<double>(compute_z_homing_half_period_us(st)) * 1e-6;
     }
-    expect_true(total_z_home_s < 20.0, "full 180 mm ramped Z-homing completes in < 20 s");
-    expect_true(kMaxTiltHomingSteps == 2000 && kMaxZHomingSteps == 80000,
+    expect_true(total_z_home_s < 20.0, "full 120 mm ramped Z-homing pulse time < 20 s");
+    expect_true(kMaxTiltHomingSteps == 1066 && kMaxZHomingSteps == 48000,
                 "per-axis homing step ceilings prevent multi-minute belt grinding");
 
     // Zero cumulative step rounding drift across 72 x 5 deg incremental rotations (exact 3200 steps!)
@@ -458,16 +486,16 @@ void test_firmware_controller_rpc_and_ndjson() {
     expect_near(mc_drift.rotation_deg(), 360.0f, 1e-4f,
                 "72 x 5 deg incremental rotations land at exact 360.0 deg");
 
-    // MOVE_Z speed_mm_per_s parsing and clamping + huge seq_id safe clamping
+    // MOVE_Z speed_mm_per_s parsing and strict unsigned sequence range
     RpcRequest z_speed_req{};
     expect_true(
-        parse_request_ndjson("{\"seq\":99999999999,\"cmd\":\"MOVE_Z\",\"target_mm\":50.0,\"speed_mm_per_s\":12.5}", z_speed_req),
+        parse_request_ndjson("{\"seq\":4294967295,\"cmd\":\"MOVE_Z\",\"target_mm\":50.0,\"speed_mm_per_s\":12.5}", z_speed_req),
         "parse_request_ndjson parses MOVE_Z with speed_mm_per_s and huge seq");
-    expect_true(z_speed_req.seq_id == UINT32_MAX, "huge seq_id clamps cleanly to UINT32_MAX");
+    expect_true(z_speed_req.seq_id == UINT32_MAX, "maximum uint32 seq_id preserved");
     expect_near(z_speed_req.speed_mm_per_s, 12.5f, 1e-4f, "parse_request_ndjson extracts speed_mm_per_s");
 
-    expect_true(!mc_cap.read_endstop_tilt_home() && mc_cap.read_endstop_z_home(),
-                "read_endstop_* reflects tilt=10deg (false) and z=0mm (true)");
+    expect_true(!mc_cap.read_endstop_tilt_home() && !mc_cap.read_endstop_z_home(),
+                "read_endstop_* reflects tilt=10deg (false) and z=106.9mm (false)");
 
     // LSM6DSO little-endian +1g on Z: 16393 = 0x4009 -> {0,0, 0,0, 0x09, 0x40}
     const uint8_t lsm_1g[6] = {0x00, 0x00, 0x00, 0x00, 0x09, 0x40};
@@ -484,6 +512,101 @@ void test_firmware_controller_rpc_and_ndjson() {
                 "MPU6050 unpacked accel yields exact 30.0 deg tilt");
 }
 
+void test_invalid_commands_are_inert() {
+    FirmwareController fw;
+    fw.init();
+    auto& motion = fw.motion();
+    expect_true(motion.home_all() == StatusCode::OK && motion.move_z_mm(110) == StatusCode::OK,
+                "prepare parser negative controls");
+    const auto steps = motion.total_steps_executed();
+    for (const auto* line : {
+        R"({"seq":1,"cmd":"MOVE_Z"})",
+        R"({"seq":1,"cmd":"MOVE_Z","target_mm":null})",
+        R"({"seq":1,"cmd":"MOVE_Z","target_deg":5})",
+        R"({"seq":1,"cmd":"MOVE_Z","target_mm":1,"target_mm":8})",
+        R"({"seq":1,"cmd":"MOVE_Z","target_mm":1"speed_mm_per_s":2})",
+        R"({"seq":1,"cmd":"MOVE_Z","target_mm":1e-1000})",
+        R"({"seq":1,"cmd":"MOVE_Z","target_mm":1e900})",
+        R"({"seq":1,"cmd":"MOVE_Z","target_mm":01})",
+        R"({"seq":1,"cmd":"MOVE_Z","target_mm":1.})",
+        R"({"seq":1,"cmd":"MOVE_Z","target_mm":+2})",
+        R"({"seq":1,"cmd":"MOVE_Z","target_mm":1e})",
+        R"({"seq":1,"cmd":"MOVE_TILT","target_deg":"15"})",
+        R"({"seq":1,"cmd":"MOVE_ROTATE","target_deg":12abc})",
+        R"({"seq":1,"cmd":"MOVE_ROTATE","target_deg":12,"speed_deg_per_s":"10"})",
+        R"({"seq":1,"cmd":"SET_LED","brightness":12,"led_brightness":13})",
+        R"({"seq":1,"cmd":"SET_LED","brightness":12,"cross_pol":trueish})",
+        R"({"seq":1,"cmd":"SET_LED","brightness":0.4})",
+        R"({"seq":1,"cmd":"SET_LED"})",
+        R"({"seq":-1,"cmd":"HOME"})",
+        R"({"seq":1.5,"cmd":"HOME"})",
+        R"({"seq":4294967296,"cmd":"HOME"})",
+        R"({"seq":1,"seq":1,"cmd":"HOME"})",
+        R"({"cmd":"HOME"})",
+        R"({"seq":1,"cmd":"HOME",})",
+        R"({"seq":1,"cmd":"HOME")",
+        R"({"seq":1,"cmd":"HOME"}{})",
+        R"({"seq":1,"cmd":"HOME","cmd":"READ_SENSORS"})",
+        R"({"seq":1,"nested":{"cmd":"HOME"}})",
+        R"({"seq":1,"cmd":"HOME","target_deg":10})",
+        "bad{\"seq\":1,\"cmd\":\"HOME\"}",
+        "{\"seq\":1,\"cmd\":\"HO\rME\"}",
+    }) {
+        expect_true(handle_ndjson_line(fw, line).find("\"status\":\"INVALID_COMMAND\"") !=
+                        std::string::npos, line);
+    }
+    expect_true(motion.total_steps_executed() == steps && motion.z_mm() == 110 &&
+                    fw.sensors().led_brightness() == 0, "invalid requests have no side effects");
+    RpcRequest req;
+    const std::string frame = "  { \"cmd\": \"MOVE_Z\", \"target_mm\": 2.5e+1, \"seq\": 9 }\r\n";
+    expect_true(parse_request_ndjson(frame, req) && req.seq_id == 9 && req.target_mm == 25,
+                "field order, exponent, whitespace and CRLF accepted");
+    expect_true(!parse_request_ndjson(std::string(kMaxFrameBytes, ' ') + frame, req),
+                "oversized commands dropped");
+}
+
+void test_sensor_faults() {
+    FirmwareController fw;
+    fw.init();
+    RpcRequest req;
+    req.cmd = CommandType::HOME;
+    constexpr float g = kGravityMps2;
+    fw.sensors().set_simulated_accel_mps2({0, 0.8f*g, 0.6f*g});
+    const auto rolled = fw.dispatch_rpc(req);
+    expect_true(rolled.status == StatusCode::SENSOR_FAULT &&
+                    rolled.message == "home_sensor_preflight_failed" &&
+                    rolled.state == SystemState::FAULT && !fw.motion().is_homed() &&
+                    !fw.motion().steppers_enabled(), "unit gravity with excessive roll blocks HOME");
+    for (float sign : {-1.0f, 1.0f}) {
+        fw.sensors().set_simulated_accel_mps2({0, sign * 0.035f*g, g});
+        expect_true(fw.dispatch_rpc(req).status == StatusCode::SENSOR_FAULT,
+                    "roll just above 2 degrees rejected");
+        fw.sensors().set_simulated_accel_mps2({0, sign * 0.0348f*g, g});
+        expect_true(fw.dispatch_rpc(req).status == StatusCode::OK,
+                    "roll just below 2 degrees accepted");
+    }
+    fw.sensors().set_simulated_accel_mps2({0, 0, g});
+    expect_true(fw.dispatch_rpc(req).status == StatusCode::OK, "home for sensor tests");
+    req.cmd = CommandType::TARE;
+    fw.sensors().set_simulated_hx711_raw({123, 123, 123});
+    expect_true(fw.dispatch_rpc(req).status == StatusCode::OK, "initial tare works");
+    fw.sensors().set_simulated_hx711_raw({45, 8388607, 45});
+    auto resp = fw.dispatch_rpc(req);
+    expect_true(resp.status == StatusCode::SENSOR_FAULT && !fw.sensors().is_tared() &&
+                    fw.sensors().tare_offsets()[0] == 123, "saturated tare rejected atomically");
+    expect_true(resp.state == SystemState::FAULT && !fw.motion().is_homed() &&
+                    !fw.motion().steppers_enabled(), "sensor fault latches and disables steppers");
+    fw.sensors().set_simulated_hx711_raw({0, 0, 0});
+    req.cmd = CommandType::READ_SENSORS;
+    fw.sensors().set_simulated_accel_mps2({0, 0, 0});
+    expect_true(fw.dispatch_rpc(req).status == StatusCode::SENSOR_FAULT, "zero IMU rejected");
+    fw.sensors().set_simulated_accel_mps2({NAN, 0, 9.8f});
+    expect_true(fw.dispatch_rpc(req).status == StatusCode::SENSOR_FAULT, "NaN IMU rejected");
+    fw.sensors().set_simulated_accel_mps2({0, 0, 9.8f});
+    fw.sensors().set_simulated_mag_set_reset({0, 500, 300}, {250, 400, 300});
+    expect_true(fw.dispatch_rpc(req).status == StatusCode::SENSOR_FAULT, "magnetic saturation rejected");
+}
+
 }  // namespace
 
 int main() {
@@ -491,6 +614,8 @@ int main() {
     test_motion_controller();
     test_sensor_hub();
     test_firmware_controller_rpc_and_ndjson();
+    test_invalid_commands_are_inert();
+    test_sensor_faults();
 
     std::cout << "BaryTwin ESP32-S3 Firmware Host Tests: "
               << (g_tests_run - g_tests_failed) << "/" << g_tests_run << " passed";

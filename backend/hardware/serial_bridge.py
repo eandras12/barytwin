@@ -55,7 +55,7 @@ DEFAULT_TIMEOUT_S = 2.0
 # prevent spurious TimeoutError while keeping sensor reads snappy.
 COMMAND_TIMEOUTS_S: Dict[str, float] = {
     "HOME": 35.0,
-    "MOVE_ROTATE": 20.0,
+    "MOVE_ROTATE": 30.0,
     "MOVE_TILT": 15.0,
     "MOVE_Z": 15.0,
     "TARE": 5.0,
@@ -69,7 +69,8 @@ MAX_TILT_DEG = 40.0
 MIN_ROTATE_DEG = -360.0
 MAX_ROTATE_DEG = 360.0
 MIN_Z_MM = 0.0
-MAX_Z_MM = 180.0
+MAX_Z_MM = 120.0
+MIN_TILT_PARK_Z_MM = 100.0
 MIN_LED_BRIGHTNESS = 0
 MAX_LED_BRIGHTNESS = 255
 GRAVITY_M_S2 = 9.80665
@@ -98,21 +99,37 @@ class SerialSensorSnapshot:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "SerialSensorSnapshot":
-        def _vec3(raw: Any, default: Sequence[float]) -> List[float]:
-            if isinstance(raw, (list, tuple)) and len(raw) == 3:
-                return [float(v) for v in raw]
-            return [float(v) for v in default]
+        def invalid() -> SerialRpcError:
+            return SerialRpcError("Invalid or incomplete sensor snapshot.", status_code="SENSOR_FAULT")
 
+        def number(value: Any) -> float:
+            if type(value) not in (int, float) or not -1e38 < value < 1e38:
+                raise invalid()
+            return float(value)
+
+        def vector(name: str) -> List[float]:
+            values = data.get(name)
+            if not isinstance(values, list) or len(values) != 3:
+                raise invalid()
+            return [number(v) for v in values]
+
+        if not isinstance(data, dict):
+            raise invalid()
+        timestamp = data.get("timestamp_ms")
+        if type(timestamp) is not int or not 0 <= timestamp < 2**64:
+            raise invalid()
+        if any(type(data.get(k)) is not bool for k in ("endstop_tilt_home", "endstop_z_home")):
+            raise invalid()
         return cls(
-            tilt_deg=float(data.get("tilt_deg", 0.0)),
-            rotation_deg=float(data.get("rotation_deg", 0.0)),
-            z_mm=float(data.get("z_mm", 0.0)),
-            load_cells_g=_vec3(data.get("load_cells_g"), (0.0, 0.0, 0.0)),
-            mag_uT=_vec3(data.get("mag_uT"), (0.0, 0.0, 0.0)),
-            accel_mps2=_vec3(data.get("accel_mps2"), (0.0, 0.0, GRAVITY_M_S2)),
-            endstop_tilt_home=bool(data.get("endstop_tilt_home", False)),
-            endstop_z_home=bool(data.get("endstop_z_home", False)),
-            timestamp_ms=int(data.get("timestamp_ms", 0)),
+            tilt_deg=number(data.get("tilt_deg")),
+            rotation_deg=number(data.get("rotation_deg")),
+            z_mm=number(data.get("z_mm")),
+            load_cells_g=vector("load_cells_g"),
+            mag_uT=vector("mag_uT"),
+            accel_mps2=vector("accel_mps2"),
+            endstop_tilt_home=data["endstop_tilt_home"],
+            endstop_z_home=data["endstop_z_home"],
+            timestamp_ms=timestamp,
         )
 
 
@@ -126,7 +143,7 @@ class SerialRpcResponse:
 
     @property
     def ok(self) -> bool:
-        return self.status == "OK"
+        return self.status == "OK" and self.state == "IDLE"
 
 
 class SerialTransport(ABC):
@@ -189,7 +206,8 @@ class PySerialTransport(SerialTransport):
                 f"Frame exceeds {MAX_FRAME_BYTES} byte limit ({len(payload)} bytes)."
             )
         try:
-            self._ser.write(payload)
+            if self._ser.write(payload) != len(payload):
+                raise SerialRpcError("Incomplete serial frame write.")
             self._ser.flush()
         except (serial.SerialException, OSError) as exc:
             raise SerialRpcError(f"Serial write failed on {self.port}: {exc}") from exc
@@ -197,8 +215,8 @@ class PySerialTransport(SerialTransport):
     def read_line(self, timeout_s: float = DEFAULT_TIMEOUT_S) -> str:
         if not self.is_open:
             raise SerialRpcError("Serial transport is closed.")
-        self._ser.timeout = timeout_s
         try:
+            self._ser.timeout = timeout_s
             raw = self._ser.readline(MAX_FRAME_BYTES)
         except (serial.SerialException, OSError) as exc:
             raise SerialRpcError(f"Serial read failed on {self.port}: {exc}") from exc
@@ -224,13 +242,52 @@ class PySerialTransport(SerialTransport):
         return bool(self._ser is not None and self._ser.is_open)
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> Dict[str, Any]:
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("Duplicate JSON field.")
+    return data
+
+
+def _loopback_request(line: str) -> Dict[str, Any]:
+    """Mirror the firmware's restricted flat command schema."""
+    req = json.loads(line, object_pairs_hook=_unique_object)
+    if not isinstance(req, dict) or type(req.get("seq")) is not int or not 0 <= req["seq"] < 2**32:
+        raise ValueError("Invalid sequence.")
+    cmd = req.get("cmd")
+    if not isinstance(cmd, str) or cmd not in COMMAND_TIMEOUTS_S or chr(92) in line:
+        raise ValueError("Unknown command.")
+    for alias in ("brightness", "cross_pol"):
+        if alias in req:
+            if "led_" + alias in req:
+                raise ValueError("Duplicate LED field.")
+            req["led_" + alias] = req.pop(alias)
+    args = req.keys() - {"seq", "cmd"}
+    if cmd.startswith("MOVE_"):
+        unit = "mm" if cmd == "MOVE_Z" else "deg"
+        target = "target_" + unit
+        if args not in ({target}, {target, f"speed_{unit}_per_s"}):
+            raise ValueError("Invalid movement fields.")
+        for key in args:
+            value = req[key]
+            if type(value) not in (float, int) or not (value == 0 or 1.17549435e-38 <= abs(value) <= 3.40282347e38):
+                raise ValueError("Invalid movement value.")
+    elif cmd == "SET_LED":
+        if (type(req.get("led_brightness")) is not int or type(req.get("led_cross_pol", True)) is not bool
+                or args - {"led_brightness", "led_cross_pol"}):
+            raise ValueError("Invalid LED fields.")
+    elif args:
+        raise ValueError("Unexpected fields.")
+    return req
+
+
 class LoopbackEsp32Transport(SerialTransport):
     """In-memory deterministic ESP32-S3 state machine matching `protocol_contract.h`.
 
     Enforces:
     - `is_homed` before `MOVE_TILT`, `MOVE_ROTATE`, `MOVE_Z` (`NOT_HOMED`).
     - Mechanical safety bounds (`OUT_OF_RANGE`):
-      tilt `0..40 deg`, rotate `-360..360 deg`, Z `0..180 mm`, LED `0..255`.
+      tilt `0..40 deg`, rotate `-360..360 deg`, Z `0..120 mm`, LED `0..255`.
     - `STOP` clears `is_homed`, enters `FAULT` state, and responds `EMERGENCY_STOP`.
     """
 
@@ -263,6 +320,8 @@ class LoopbackEsp32Transport(SerialTransport):
         self._load_cell_z_offset_m: float = float(load_cell_z_offset_m)
         self._mag_sensor_radius_m: float = float(mag_sensor_radius_m)
         self._earth_bg_uT: List[float] = [21.4, -4.8, -43.2]
+        self._tare_g = [0.0] * 3
+        self.loaded = True
         self.load_cells_g: List[float] = self._compute_load_cells_g(0.0)
         self.mag_uT: List[float] = list(self._earth_bg_uT)
         self._timestamp_ms: int = 1000
@@ -330,6 +389,10 @@ class LoopbackEsp32Transport(SerialTransport):
         self._queue.clear()
 
     def _build_sensors(self) -> Dict[str, Any]:
+        raw = self._compute_load_cells_g(self.tilt_deg) if self.loaded else [0.0] * 3
+        self.load_cells_g = [value - tare for value, tare in zip(raw, self._tare_g)]
+        self.mag_uT = (self._compute_mag_uT(self.rotation_deg, self.z_mm)
+                       if self.loaded else list(self._earth_bg_uT))
         self._timestamp_ms += 10
         theta = math.radians(self.tilt_deg)
         accel_x = round(GRAVITY_M_S2 * math.sin(theta), 4)
@@ -354,8 +417,8 @@ class LoopbackEsp32Transport(SerialTransport):
             raise SerialRpcError("Frame exceeds MAX_FRAME_BYTES.")
 
         try:
-            req = json.loads(line)
-        except json.JSONDecodeError:
+            req = _loopback_request(line)
+        except (ValueError, RecursionError):
             resp = {
                 "seq": 0,
                 "status": "INVALID_COMMAND",
@@ -366,72 +429,69 @@ class LoopbackEsp32Transport(SerialTransport):
             self._queue.append(json.dumps(resp, separators=(",", ":")))
             return
 
-        seq_id = int(req.get("seq", req.get("seq_id", 0)))
-        cmd = str(req.get("cmd", "")).upper()
+        seq_id = req["seq"]
+        cmd = req["cmd"]
         self.command_history.append(cmd)
         status = "OK"
         message = "ok"
 
-        if cmd == "HOME":
+        if self.state == "FAULT" and cmd not in {"HOME", "STOP", "READ_SENSORS", "SET_LED"}:
+            status = "NOT_HOMED"
+            message = "fault_active_home_required"
+        elif cmd.startswith("MOVE_") and not self.is_homed:
+            status = "NOT_HOMED"
+            message = "axis_not_homed"
+        elif cmd.startswith("MOVE_") and (
+            req.get("speed_mm_per_s", 20) * 400 < 1
+            or req.get("speed_deg_per_s", 10) * (9600 if cmd == "MOVE_TILT" else 3200) / 360 < 1
+        ):
+            status = "OUT_OF_RANGE"
+            message = "speed_out_of_range"
+        elif cmd == "HOME":
             self.state = "HOMING"
             self.tilt_deg = 0.0
             self.rotation_deg = 0.0
             self.z_mm = 0.0
-            self.load_cells_g = self._compute_load_cells_g(0.0)
-            self.mag_uT = self._compute_mag_uT(0.0, 0.0)
             self.is_homed = True
             self.state = "IDLE"
             message = "homed"
 
         elif cmd == "TARE":
             self.state = "TARING"
-            self.load_cells_g = [0.0, 0.0, 0.0]
-            self.mag_uT = list(self._earth_bg_uT)
+            self._tare_g = self._compute_load_cells_g(self.tilt_deg) if self.loaded else [0.0] * 3
             self.state = "IDLE"
             message = "tared"
 
         elif cmd == "MOVE_TILT":
             target = float(req.get("target_deg", 0.0))
-            if not self.is_homed:
-                status = "NOT_HOMED"
-                message = "axis_not_homed"
-            elif target < MIN_TILT_DEG or target > MAX_TILT_DEG:
+            if not MIN_TILT_DEG <= target <= MAX_TILT_DEG or (target > 0 and self.z_mm < MIN_TILT_PARK_Z_MM):
                 status = "OUT_OF_RANGE"
                 message = f"tilt_deg must be in [{MIN_TILT_DEG}, {MAX_TILT_DEG}]"
             else:
                 self.state = "SCANNING"
                 self.tilt_deg = target
-                self.load_cells_g = self._compute_load_cells_g(self.tilt_deg)
                 self.state = "IDLE"
                 message = "moved_tilt"
 
         elif cmd == "MOVE_ROTATE":
             target = float(req.get("target_deg", 0.0))
-            if not self.is_homed:
-                status = "NOT_HOMED"
-                message = "axis_not_homed"
-            elif target < MIN_ROTATE_DEG or target > MAX_ROTATE_DEG:
+            if target < MIN_ROTATE_DEG or target > MAX_ROTATE_DEG:
                 status = "OUT_OF_RANGE"
                 message = f"rotation_deg must be in [{MIN_ROTATE_DEG}, {MAX_ROTATE_DEG}]"
             else:
                 self.state = "SCANNING"
                 self.rotation_deg = target
-                self.mag_uT = self._compute_mag_uT(self.rotation_deg, self.z_mm)
                 self.state = "IDLE"
                 message = "moved_rotate"
 
         elif cmd == "MOVE_Z":
             target = float(req.get("target_mm", 0.0))
-            if not self.is_homed:
-                status = "NOT_HOMED"
-                message = "axis_not_homed"
-            elif target < MIN_Z_MM or target > MAX_Z_MM:
+            if not MIN_Z_MM <= target <= MAX_Z_MM or (target < MIN_TILT_PARK_Z_MM and self.tilt_deg > 0):
                 status = "OUT_OF_RANGE"
                 message = f"z_mm must be in [{MIN_Z_MM}, {MAX_Z_MM}]"
             else:
                 self.state = "SCANNING"
                 self.z_mm = target
-                self.mag_uT = self._compute_mag_uT(self.rotation_deg, self.z_mm)
                 self.state = "IDLE"
                 message = "moved_z"
 
@@ -440,7 +500,9 @@ class LoopbackEsp32Transport(SerialTransport):
 
         elif cmd == "SET_LED":
             brightness = int(req.get("led_brightness", 0))
-            if brightness < MIN_LED_BRIGHTNESS or brightness > MAX_LED_BRIGHTNESS:
+            if self.state == "FAULT" and brightness != 0:
+                status = "NOT_HOMED"
+            elif brightness < MIN_LED_BRIGHTNESS or brightness > MAX_LED_BRIGHTNESS:
                 status = "OUT_OF_RANGE"
                 message = f"led_brightness must be in [{MIN_LED_BRIGHTNESS}, {MAX_LED_BRIGHTNESS}]"
             else:
@@ -449,6 +511,8 @@ class LoopbackEsp32Transport(SerialTransport):
                 message = "led_updated"
 
         elif cmd == "STOP":
+            self.led_brightness = 0
+            self.led_cross_pol = False
             self.is_homed = False
             self.state = "FAULT"
             status = "EMERGENCY_STOP"
@@ -490,6 +554,7 @@ class SerialHardwareBridge:
         self._timeout_s = timeout_s
         self._lock = threading.Lock()
         self._seq_id = 0
+        self._last_sensor_ms: int | None = None
 
     @property
     def is_open(self) -> bool:
@@ -508,12 +573,15 @@ class SerialHardwareBridge:
         with self._lock:
             if not self._transport.is_open:
                 raise SerialRpcError("Cannot send RPC: serial transport is closed.")
-            self._seq_id += 1
+            self._seq_id = self._seq_id % (2**32 - 1) + 1
             seq_id = self._seq_id
 
             frame_dict: Dict[str, Any] = {"seq": seq_id, "cmd": cmd}
             frame_dict.update(payload_fields)
-            line = json.dumps(frame_dict, separators=(",", ":"))
+            try:
+                line = json.dumps(frame_dict, separators=(",", ":"), allow_nan=False)
+            except ValueError as exc:
+                raise SerialRpcError("Non-finite command value.", status_code="INVALID_COMMAND") from exc
             if len(line.encode("utf-8")) + 1 > MAX_FRAME_BYTES:
                 raise SerialRpcError(
                     f"Outbound NDJSON frame exceeds {MAX_FRAME_BYTES} bytes.",
@@ -524,42 +592,50 @@ class SerialHardwareBridge:
             effective_timeout_s = max(self._timeout_s, COMMAND_TIMEOUTS_S.get(cmd, self._timeout_s))
             raw_reply = self._transport.read_line(timeout_s=effective_timeout_s)
 
-        try:
-            data = json.loads(raw_reply)
-        except json.JSONDecodeError as exc:
-            raise SerialRpcError(
-                f"Malformed JSON reply from ESP32-S3: {exc}",
-                status_code="INVALID_JSON",
-                seq_id=seq_id,
-            ) from exc
+            try:
+                if len(raw_reply.encode("utf-8")) + 1 > MAX_FRAME_BYTES:
+                    raise ValueError("Oversized NDJSON reply.")
+                data = json.loads(raw_reply, object_pairs_hook=_unique_object)
+            except (ValueError, RecursionError) as exc:
+                raise SerialRpcError(
+                    f"Malformed JSON reply from ESP32-S3: {exc}",
+                    status_code="INVALID_JSON",
+                    seq_id=seq_id,
+                ) from exc
 
-        if not isinstance(data, dict):
-            raise SerialRpcError(
-                "Expected JSON object reply from ESP32-S3.",
-                status_code="INVALID_JSON",
-                seq_id=seq_id,
+            if not isinstance(data, dict):
+                raise SerialRpcError(
+                    "Expected JSON object reply from ESP32-S3.",
+                    status_code="INVALID_JSON",
+                    seq_id=seq_id,
+                )
+
+            resp_seq = data.get("seq")
+            if type(resp_seq) is not int or resp_seq != seq_id:
+                raise SerialRpcError(
+                    f"RPC seq_id mismatch: expected {seq_id}, got {resp_seq}.",
+                    status_code="SEQ_MISMATCH",
+                    seq_id=seq_id,
+                )
+            if not isinstance(data.get("status"), str) or not isinstance(data.get("state"), str):
+                raise SerialRpcError("Missing RPC status or state.", status_code="INVALID_JSON", seq_id=seq_id)
+            response = SerialRpcResponse(
+                seq_id=resp_seq,
+                status=data["status"],
+                state=data["state"],
+                sensors=SerialSensorSnapshot.from_dict(data.get("sensors")),
+                message=str(data.get("message", "")),
             )
-
-        resp_seq = data.get("seq", data.get("seq_id"))
-        try:
-            parsed_seq = int(resp_seq) if resp_seq is not None and not isinstance(resp_seq, bool) else None
-        except (ValueError, TypeError):
-            parsed_seq = None
-        if parsed_seq is None or parsed_seq != seq_id:
-            raise SerialRpcError(
-                f"RPC seq_id mismatch: expected {seq_id}, got {resp_seq}.",
-                status_code="SEQ_MISMATCH",
-                seq_id=seq_id,
-            )
-
-        sensors_raw = data.get("sensors") or {}
-        return SerialRpcResponse(
-            seq_id=parsed_seq,
-            status=str(data.get("status", "SENSOR_FAULT")),
-            state=str(data.get("state", "FAULT")),
-            sensors=SerialSensorSnapshot.from_dict(sensors_raw),
-            message=str(data.get("message", "")),
-        )
+            if response.ok and cmd in ("HOME", "READ_SENSORS"):
+                stamp = response.sensors.timestamp_ms
+                if self._last_sensor_ms is not None:
+                    # The ESP32 firmware samples millis() before each sensor conversion.
+                    elapsed = (stamp - self._last_sensor_ms) % 2**32
+                    if elapsed == 0 or elapsed >= 2**31:
+                        self._last_sensor_ms = None
+                        raise SerialRpcError("Stale sensor frame or device restart.", status_code="SENSOR_FAULT")
+                self._last_sensor_ms = stamp
+            return response
 
     def home(self) -> SerialRpcResponse:
         return self._send_rpc("HOME")

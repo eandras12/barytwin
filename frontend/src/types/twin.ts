@@ -41,8 +41,8 @@ export interface ActiveFriction {
 export interface PhysicsComData {
   mass_kg: number;
   com_m: Vec3;
-  com_flipped_m: Vec3;
-  cross_validation_error_mm: number;
+  com_flipped_m: Vec3 | null;
+  cross_validation_error_mm: number | null;
   passed_validation: boolean;
   tilt_regression_r2: number;
   surface_friction: Record<SurfaceType, SurfaceFrictionPair>;
@@ -68,7 +68,7 @@ export interface MagneticDipole {
 export interface MagneticXRayData {
   sensor_radius_m: number;
   samples: MagneticSample[];
-  dipole: MagneticDipole;
+  dipole: MagneticDipole | null;
   max_anomaly_uT: number;
 }
 
@@ -125,7 +125,7 @@ export interface Sim2RealCalibrationData {
   simulated_curve: Sim2RealCurvePoint[];
 }
 
-export type ExportFormat = 'urdf' | 'mjcf' | 'glb';
+export type ExportFormat = 'urdf' | 'mjcf' | 'glb' | `hull/${number}.stl`;
 export type HardwareMode = 'mock' | 'serial';
 export type AiProvider = 'offline_heuristic' | 'gemini_api';
 export type FrictionRiskLevel = 'low' | 'medium' | 'high';
@@ -185,6 +185,8 @@ export interface HardwareModeResponse {
 }
 
 export interface DigitalTwinResult {
+  source: 'mock' | 'loopback' | 'serial';
+  scan_id: string;
   profile_id: string;
   name: string;
   surface: SurfaceType;

@@ -7,7 +7,7 @@ Covers:
   - Full hardware RPC command sequence (`HOME`, `TARE`, `SET_LED`, `MOVE_TILT`,
     `MOVE_Z`, `MOVE_ROTATE`, `READ_SENSORS`).
   - Strictly monotonic telemetry frames reaching `progress == 1.0`.
-  - Valid `DigitalTwinResult` (mass ~0.245 kg, 3D CoM validated, dipole R^2 > 0.90,
+  - Valid `DigitalTwinResult` (mass ~0.245 kg, 3D CoM estimated, dipole R^2 > 0.90,
     CoACD hulls, MuJoCo Sim2Real, OpenCV Optical Flow, Force-Closure grasps, AI inspector).
 - FastAPI `POST /api/scan/run` and `WS /ws/telemetry` routing to `run_serial_scan()`
   when `hardware_manager.mode == "serial"` and connected, plus final `version == "1.6.0"`.
@@ -50,6 +50,7 @@ def test_loopback_transport_dynamic_physics_and_command_history() -> None:
     transport = LoopbackEsp32Transport()
     bridge = SerialHardwareBridge(transport=transport, timeout_s=1.0)
 
+    transport.loaded = False
     r_home = bridge.home()
     assert r_home.ok is True
 
@@ -59,6 +60,8 @@ def test_loopback_transport_dynamic_physics_and_command_history() -> None:
     bg_mag = list(r_tare.sensors.mag_uT)
 
     # MOVE_TILT updates load_cells_g with M * cos(theta) and off-center CoM shift
+    transport.loaded = True
+    assert bridge.move_z(106.9).ok
     r_tilt0 = bridge.move_tilt(0.0)
     assert r_tilt0.ok is True
     assert sum(r_tilt0.sensors.load_cells_g) == pytest.approx(245.0, abs=0.05)
@@ -72,6 +75,7 @@ def test_loopback_transport_dynamic_physics_and_command_history() -> None:
     assert r_tilt32.sensors.load_cells_g[1] > r_tilt32.sensors.load_cells_g[2]
 
     # MOVE_Z and MOVE_ROTATE update mag_uT with dipole field + Earth background
+    assert bridge.move_tilt(0).ok
     r_z = bridge.move_z(44.0)
     assert r_z.ok is True
     r_rot0 = bridge.move_rotate(0.0)
@@ -84,6 +88,8 @@ def test_loopback_transport_dynamic_physics_and_command_history() -> None:
     assert transport.command_history == [
         "HOME",
         "TARE",
+        "MOVE_Z",
+        "MOVE_TILT",
         "MOVE_TILT",
         "MOVE_TILT",
         "MOVE_Z",
@@ -91,6 +97,18 @@ def test_loopback_transport_dynamic_physics_and_command_history() -> None:
         "MOVE_ROTATE",
     ]
     bridge.close()
+
+
+def _empty_maps(transport, bridge, offset=0.0):
+    transport.loaded = False
+    try:
+        return dict(
+            tilt_tare_map=asyncio.run(calibrate_empty_table_tilt_tare(bridge, z_home_offset_mm=offset)),
+            magnetic_baseline_map=asyncio.run(calibrate_empty_table_magnetic_baseline(bridge, z_home_offset_mm=offset)),
+        )
+    finally:
+        transport.loaded = True
+        transport.command_history.clear()
 
 
 def test_ac3_run_serial_scan_end_to_end_on_loopback() -> None:
@@ -109,6 +127,7 @@ def test_ac3_run_serial_scan_end_to_end_on_loopback() -> None:
                 profile_id="trick_cube",
                 surface="acrylic",
                 seed=42,
+                **_empty_maps(transport, bridge),
                 telemetry_callback=_collect,
                 step_delay_s=0.0,
             )
@@ -120,7 +139,6 @@ def test_ac3_run_serial_scan_end_to_end_on_loopback() -> None:
     cmd_set = set(transport.command_history)
     required_cmds = {
         "HOME",
-        "TARE",
         "SET_LED",
         "MOVE_TILT",
         "MOVE_Z",
@@ -128,7 +146,8 @@ def test_ac3_run_serial_scan_end_to_end_on_loopback() -> None:
         "READ_SENSORS",
     }
     assert required_cmds.issubset(cmd_set), f"Missing commands: {required_cmds - cmd_set}"
-    assert transport.command_history[:3] == ["HOME", "TARE", "SET_LED"]
+    assert "TARE" not in cmd_set
+    assert transport.command_history[:3] == ["HOME", "READ_SENSORS", "SET_LED"]
     assert transport.command_history.count("MOVE_TILT") >= 6  # 5 sweep angles + return to 0
     assert transport.command_history.count("MOVE_Z") >= 7     # 6 Z heights + return to 0
     assert transport.command_history.count("MOVE_ROTATE") >= 72
@@ -148,7 +167,7 @@ def test_ac3_run_serial_scan_end_to_end_on_loopback() -> None:
         "geometry_scan",
         "coacd_decomposition",
         "com_tilt_scan",
-        "flip_and_stitch",
+        "com_estimate",
         "optical_flow_cv",
         "sim2real_calibration",
         "magnetic_xray",
@@ -167,7 +186,10 @@ def test_ac3_run_serial_scan_end_to_end_on_loopback() -> None:
         np.linalg.norm(np.array(result.physics_com.com_m) - np.array([0.012, 0.008, 0.039])) * 1000.0
     )
     assert com_err_mm < 1.0, f"Serial CoM error {com_err_mm:.3f} mm >= 1.0 mm"
-    assert result.physics_com.passed_validation is True
+    assert result.source == "loopback"
+    assert result.physics_com.passed_validation is False
+    assert result.physics_com.com_flipped_m is None
+    assert result.physics_com.cross_validation_error_mm is None
     assert result.physics_com.tilt_regression_r2 > 0.99
 
     # Magnetic dipole localization from LoopbackEsp32Transport cylindrical scan
@@ -216,16 +238,20 @@ def test_ac3_fastapi_rest_and_ws_route_serial_mode_and_v160() -> None:
         assert r_health.status_code == 200
         assert r_health.json() == {"status": "ok", "mode": "serial", "version": "1.6.0"}
 
+        transport.loaded = False
+        assert client.post("/api/hardware/calibrate").status_code == 200
+        transport.loaded = True
+        transport.command_history.clear()
         # REST POST /api/scan/run routes through serial bridge
         r_scan = client.post(
             "/api/scan/run",
-            json={"profile_id": "trick_cube", "surface": "acrylic", "seed": 42},
+            json={"expected_mode": "serial", "profile_id": "trick_cube", "surface": "acrylic", "seed": 42},
         )
         assert r_scan.status_code == 200
         rest_twin = DigitalTwinResult.model_validate(r_scan.json())
         assert rest_twin.physics_com.mass_kg == pytest.approx(0.245, abs=0.002)
         assert rest_twin.magnetic_xray.dipole.r2 > 0.90
-        assert {"HOME", "TARE", "SET_LED", "MOVE_TILT", "MOVE_Z", "MOVE_ROTATE", "READ_SENSORS"}.issubset(
+        assert {"HOME", "SET_LED", "MOVE_TILT", "MOVE_Z", "MOVE_ROTATE", "READ_SENSORS"}.issubset(
             set(transport.command_history)
         )
 
@@ -235,6 +261,7 @@ def test_ac3_fastapi_rest_and_ws_route_serial_mode_and_v160() -> None:
             ws.send_json(
                 {
                     "action": "start_scan",
+                    "expected_mode": "serial",
                     "profile_id": "trick_cube",
                     "surface": "acrylic",
                     "seed": 42,
@@ -251,17 +278,19 @@ def test_ac3_fastapi_rest_and_ws_route_serial_mode_and_v160() -> None:
                     break
 
             assert ws_result is not None
-            assert ws_result.physics_com.passed_validation is True
+            assert ws_result.physics_com.passed_validation is False
+            assert ws_result.scan_id != rest_twin.scan_id
             assert ws_result.magnetic_xray.dipole.r2 > 0.90
             assert progresses[0] == pytest.approx(0.08, abs=1e-4)
             assert progresses[-1] == pytest.approx(1.0, abs=1e-4)
             for a, b in zip(progresses, progresses[1:]):
                 assert b > a
-            assert {"HOME", "TARE", "SET_LED", "MOVE_TILT", "MOVE_Z", "MOVE_ROTATE", "READ_SENSORS"}.issubset(
+            assert {"HOME", "SET_LED", "MOVE_TILT", "MOVE_Z", "MOVE_ROTATE", "READ_SENSORS"}.issubset(
                 set(transport.command_history)
             )
     finally:
         bridge.close()
+        main_module.hardware_manager._clear_calibration()
         main_module.hardware_manager.mode = prev_mode
         main_module.hardware_manager.active_port = prev_port
         main_module.hardware_manager.bridge = prev_bridge
@@ -300,6 +329,8 @@ def test_hardening_3d_magnetic_baseline_and_skip_tare_and_live_flip() -> None:
             ]
 
         def _compute_load_cells_g(self, tilt_deg: float) -> List[float]:
+            if not self.object_present:
+                return [0, 0, 0]
             if not self.flipped:
                 return super()._compute_load_cells_g(tilt_deg)
             orig_com = self._com_m
@@ -314,6 +345,9 @@ def test_hardening_3d_magnetic_baseline_and_skip_tare_and_live_flip() -> None:
     bridge = SerialHardwareBridge(transport=transport, timeout_s=1.5)
     try:
         # Phase 0: Empty-table 3D (z, phi) magnetic baseline sweep
+        transport.loaded = False
+        tilt_tare = asyncio.run(calibrate_empty_table_tilt_tare(bridge))
+        transport.loaded = True
         baseline = asyncio.run(calibrate_empty_table_magnetic_baseline(bridge))
         assert len(baseline) == 72  # 6 Z heights * 12 angles
 
@@ -337,6 +371,7 @@ def test_hardening_3d_magnetic_baseline_and_skip_tare_and_live_flip() -> None:
                 skip_tare=True,
                 flip_callback=_on_flip,
                 magnetic_baseline_map=baseline,
+                tilt_tare_map=tilt_tare,
             )
         )
 
@@ -404,7 +439,10 @@ def test_hardening_angle_dependent_tilt_tare_and_unloaded_guard() -> None:
         # At 32 deg, flat-tared empty 250g platter reads ~ -38g negative shift!
         assert float(np.sum(tilt_tare[32.0])) < -0.30
 
-        # Unloaded scan MUST fail loudly (allow_mock_fallback=False), NOT fake mock data!
+        transport.loaded = False
+        magnetic = asyncio.run(calibrate_empty_table_magnetic_baseline(bridge))
+        transport.loaded = True
+        # Unloaded scan MUST fail loudly.
         with pytest.raises(SerialRpcError, match="Invalid or unloaded"):
             asyncio.run(
                 run_serial_scan(
@@ -412,6 +450,7 @@ def test_hardening_angle_dependent_tilt_tare_and_unloaded_guard() -> None:
                     profile_id="trick_cube",
                     surface="acrylic",
                     skip_tare=True,
+                    magnetic_baseline_map=magnetic,
                     tilt_tare_map=tilt_tare,
                 )
             )
@@ -425,6 +464,7 @@ def test_hardening_angle_dependent_tilt_tare_and_unloaded_guard() -> None:
                 surface="acrylic",
                 skip_tare=True,
                 tilt_tare_map=tilt_tare,
+                magnetic_baseline_map=magnetic,
             )
         )
         # Exact mass (245.0 g) and exact 3D CoM (< 0.5 mm) recovered despite 250g platter!
@@ -465,20 +505,22 @@ def test_hardening_physical_cad_z_offset_41_25mm_and_180deg_mag_sensor() -> None
             by_l = s * bx_b + c * by_b
             return [round(self._earth_bg_uT[0] + bx_l, 4), round(self._earth_bg_uT[1] + by_l, 4), round(self._earth_bg_uT[2] + bz_b, 4)]
 
-    bridge = SerialHardwareBridge(transport=CadGeometryLoopback(), timeout_s=1.5)
+    transport = CadGeometryLoopback()
+    bridge = SerialHardwareBridge(transport=transport, timeout_s=1.5)
     try:
         res = asyncio.run(
             run_serial_scan(
                 bridge=bridge,
                 profile_id="trick_cube",
                 surface="acrylic",
+                **_empty_maps(transport, bridge),
                 load_cell_z_offset_m=CAD_HARDWARE_LOAD_CELL_Z_OFFSET_M,
                 mag_sensor_azimuth_deg=CAD_HARDWARE_MAG_SENSOR_AZIMUTH_DEG,
             )
         )
         com_err_mm = float(np.linalg.norm(np.array(res.physics_com.com_m) - np.array([0.012, 0.008, 0.039])) * 1000.0)
         dip_err_mm = float(np.linalg.norm(np.array(res.magnetic_xray.dipole.position_m) - np.array([0.018, 0.014, 0.044])) * 1000.0)
-        assert com_err_mm < 0.5, f"CAD z_offset=40.25mm CoM error {com_err_mm:.3f} mm"
+        assert com_err_mm < 0.5, f"CAD z_offset=41.25mm CoM error {com_err_mm:.3f} mm"
         assert dip_err_mm < 1.5, f"CAD -X sensor (180 deg) dipole error {dip_err_mm:.3f} mm"
     finally:
         bridge.close()
@@ -511,6 +553,7 @@ def test_hardening_z_park_before_tilt_and_z_home_offset() -> None:
                 bridge=bridge,
                 profile_id="trick_cube",
                 surface="acrylic",
+                **_empty_maps(transport, bridge, 38.4),
                 z_home_offset_mm=38.4,
                 tilt_z_park_mm=70.0,
             )
@@ -595,7 +638,7 @@ def test_hardening_fastapi_phase0_calibrate_and_loaded_scan() -> None:
         transport.command_history.clear()
         r_scan = client.post(
             "/api/scan/run",
-            json={"profile_id": "trick_cube", "surface": "acrylic", "seed": 42},
+            json={"expected_mode": "serial", "profile_id": "trick_cube", "surface": "acrylic", "seed": 42},
         )
         assert r_scan.status_code == 200, r_scan.text
         assert "TARE" not in transport.command_history
@@ -618,9 +661,9 @@ def test_hardening_fastapi_phase0_calibrate_and_loaded_scan() -> None:
 def test_hardening_round7_sim2real_smoothness_locking_and_guards(monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify Round 7 audit fixes:
     1. MuJoCo solref=0.005 + elliptic cone cuts trick_cube/fabric RMSE from 4.35 mm -> < 1.0 mm.
-    2. HOME timeout >= 35 s covers full 180 mm ramped Z-homing.
-    3. _parse_float_env safely ignores blank/invalid env vars without HTTP 500.
-    4. SerialSensorSnapshot.from_dict tolerates malformed vector lengths cleanly.
+    2. HOME timeout >= 35 s covers full 120 mm ramped Z-homing.
+    3. Only blank env vars may use defaults for sensor geometry.
+    4. SerialSensorSnapshot.from_dict rejects malformed vectors.
     5. POST /api/hardware/mode returns 409 when a scan/calibration holds _scan_lock.
     6. Grasp synthesis never emits fake empty-air force-closure grasps on hollow shells.
     """
@@ -634,17 +677,17 @@ def test_hardening_round7_sim2real_smoothness_locking_and_guards(monkeypatch: py
 
     # 3. Safe float env parser
     monkeypatch.setenv("BARYTWIN_Z_HOME_OFFSET_MM", "not_a_number")
-    assert _parse_float_env("BARYTWIN_Z_HOME_OFFSET_MM", 36.9) == pytest.approx(36.9)
+    with pytest.raises(ValueError, match="BARYTWIN_Z_HOME_OFFSET_MM"):
+        _parse_float_env("BARYTWIN_Z_HOME_OFFSET_MM", 36.9)
     monkeypatch.setenv("BARYTWIN_Z_HOME_OFFSET_MM", "   ")
     assert _parse_float_env("BARYTWIN_Z_HOME_OFFSET_MM", 36.9) == pytest.approx(36.9)
     monkeypatch.setenv("BARYTWIN_Z_HOME_OFFSET_MM", "nan")
-    assert _parse_float_env("BARYTWIN_Z_HOME_OFFSET_MM", 36.9) == pytest.approx(36.9)
+    with pytest.raises(ValueError, match="BARYTWIN_Z_HOME_OFFSET_MM"):
+        _parse_float_env("BARYTWIN_Z_HOME_OFFSET_MM", 36.9)
 
     # 4. Malformed sensor array resilience
-    snap = SerialSensorSnapshot.from_dict({"load_cells_g": [1.0], "mag_uT": None, "accel_mps2": "bad"})
-    assert len(snap.load_cells_g) == 3
-    assert len(snap.mag_uT) == 3
-    assert len(snap.accel_mps2) == 3
+    with pytest.raises(SerialRpcError, match="sensor snapshot"):
+        SerialSensorSnapshot.from_dict({"load_cells_g": [1.0], "mag_uT": None, "accel_mps2": "bad"})
 
     # 5. Hardware mode switch blocked (HTTP 409) while _scan_lock is held
     class _LockedStub:

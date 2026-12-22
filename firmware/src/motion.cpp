@@ -71,7 +71,7 @@ TrapezoidProfile plan_trapezoid_profile(int32_t steps,
 
     const double v_max = static_cast<double>(max_speed_sps);
     const double accel = static_cast<double>(accel_sps2);
-    const double total = static_cast<double>(abs_steps64);
+    const double total = static_cast<double>(clamped64);
 
     // Distance to accelerate from rest to v_max: d_a = v_max^2 / (2 * a)
     const double d_accel_full = (v_max * v_max) / (2.0 * accel);
@@ -103,6 +103,8 @@ void MotionController::init_gpio() noexcept {
     // Glitch-free TMC2209 startup: drive ENABLE HIGH (disabled) BEFORE OUTPUT mode.
     disable_steppers();
     pinMode(Pinout::kStepperEnable, kPinModeOutput);
+    disable_steppers();
+    is_homed_ = false;
 
     pinMode(Pinout::kStepperRotateStep, kPinModeOutput);
     pinMode(Pinout::kStepperRotateDir, kPinModeOutput);
@@ -131,21 +133,39 @@ void MotionController::disable_steppers() noexcept {
     steppers_enabled_ = false;
 }
 
-void MotionController::execute_profile(uint8_t step_pin,
-                                       uint8_t dir_pin,
-                                       const TrapezoidProfile& profile) noexcept {
+bool MotionController::execute_profile(uint8_t step_pin,
+                                      uint8_t dir_pin,
+                                      const TrapezoidProfile& profile) noexcept {
     last_profile_ = profile;
-    if (profile.total_steps <= 0) {
-        return;
+    // A zero-step command at home still needs the final limit-switch check.
+    if (profile.total_steps > 0) {
+        digitalWrite(dir_pin, profile.direction >= 0 ? kLevelHigh : kLevelLow);
     }
-
-    digitalWrite(dir_pin, profile.direction >= 0 ? kLevelHigh : kLevelLow);
 
 #ifdef ARDUINO
     // Real-time pulse generator using trapezoid step intervals.
     const float peak_sps = std::max(1.0f, profile.peak_rate_sps);
+    const bool tilt = step_pin == contract::Pinout::kStepperTiltStep;
+    const bool z = step_pin == contract::Pinout::kStepperZStep;
+    const int32_t start = tilt ? tilt_steps_ : z_steps_;
+    const int32_t dest = start + profile.direction * profile.total_steps;
+    const int32_t release_steps = static_cast<int32_t>(2 * (tilt ? kStepsPerDegTilt : kStepsPerMmZ));
+    const auto at_limit = [&]() {
+        return tilt ? read_endstop_tilt_home() : read_endstop_z_home();
+    };
     const uint32_t cruise_period_us = static_cast<uint32_t>(1000000.0f / peak_sps);
     for (int32_t i = 0; i < profile.total_steps; ++i) {
+        // Abort on early contact or a switch which remains asserted after
+        // moving 2 deg / 2 mm away. Never report the target as reached.
+        const bool unexpected_endstop = (tilt || z) && at_limit() &&
+            (profile.direction < 0 || start + i >= release_steps);
+        const bool lost_tilt_home = z && profile.direction < 0 &&
+            dest < contract::kMinTiltParkZMm * kStepsPerMmZ && !read_endstop_tilt_home();
+        if (unexpected_endstop || lost_tilt_home) {
+            total_steps_executed_ += i;
+            emergency_stop();
+            return false;
+        }
         uint32_t period_us = cruise_period_us;
         if (i < profile.accel_steps && profile.accel_steps > 0) {
             const float frac = static_cast<float>(i + 1) / static_cast<float>(profile.accel_steps);
@@ -157,7 +177,7 @@ void MotionController::execute_profile(uint8_t step_pin,
             const float rate = std::max(50.0f, peak_sps * std::sqrt(frac));
             period_us = static_cast<uint32_t>(1000000.0f / rate);
         }
-        const uint32_t half_us = std::max<uint32_t>(5u, period_us / 2u);
+        const uint32_t half_us = std::max<uint32_t>(5u, (period_us + 1u) / 2u);
         digitalWrite(step_pin, kLevelHigh);
         delayMicroseconds(half_us);
         digitalWrite(step_pin, kLevelLow);
@@ -167,24 +187,32 @@ void MotionController::execute_profile(uint8_t step_pin,
             yield();
         }
     }
+    if ((tilt || z) && dest == 0 && !at_limit()) {
+        total_steps_executed_ += profile.total_steps;
+        emergency_stop();
+        return false;
+    }
 #else
     (void)step_pin;
 #endif
 
     total_steps_executed_ += profile.total_steps;
+    return true;
 }
 
-contract::StatusCode MotionController::home_all() noexcept {
+contract::StatusCode MotionController::home_all(int32_t tilt_search_steps) noexcept {
     using contract::Pinout;
     using contract::StatusCode;
 
+    is_homed_ = false;
     enable_steppers();
 
 #ifdef ARDUINO
+    tilt_search_steps = std::clamp(tilt_search_steps, 0, kMaxTiltHomingSteps);
     // Drive tilt axis toward tilt home endstop (active-low) at safe cold-start rate (18.75 deg/s).
     digitalWrite(Pinout::kStepperTiltDir, kLevelLow);
     int32_t tilt_steps = 0;
-    while (digitalRead(Pinout::kEndstopTiltHome) != kLevelLow && tilt_steps < kMaxTiltHomingSteps) {
+    while (digitalRead(Pinout::kEndstopTiltHome) != kLevelLow && tilt_steps < tilt_search_steps) {
         digitalWrite(Pinout::kStepperTiltStep, kLevelHigh);
         delayMicroseconds(kHomingTiltHalfPeriodUs);
         digitalWrite(Pinout::kStepperTiltStep, kLevelLow);
@@ -203,7 +231,7 @@ contract::StatusCode MotionController::home_all() noexcept {
     // Drive Z-rail carriage toward Z home endstop (active-low) with cold-start ramp (2.08 -> 10.0 mm/s).
     digitalWrite(Pinout::kStepperZDir, kLevelLow);
     int32_t z_steps = 0;
-    while (digitalRead(Pinout::kEndstopZHome) != kLevelLow && z_steps < kMaxZHomingSteps) {
+    while (!read_endstop_z_home() && read_endstop_tilt_home() && z_steps < kMaxZHomingSteps) {
         const uint32_t half_us = compute_z_homing_half_period_us(z_steps);
         digitalWrite(Pinout::kStepperZStep, kLevelHigh);
         delayMicroseconds(half_us);
@@ -214,11 +242,13 @@ contract::StatusCode MotionController::home_all() noexcept {
             yield();
         }
     }
-    if (digitalRead(Pinout::kEndstopZHome) != kLevelLow) {
+    if (!read_endstop_z_home() || !read_endstop_tilt_home()) {
         disable_steppers();
         is_homed_ = false;
         return StatusCode::ENDSTOP_TRIGGERED;
     }
+#else
+    (void)tilt_search_steps;
 #endif
 
     tilt_steps_ = 0;
@@ -244,19 +274,25 @@ contract::StatusCode MotionController::move_tilt_deg(float target_deg,
     }
     if (!std::isfinite(target_deg) ||
         target_deg < contract::kMinTiltDeg ||
-        target_deg > contract::kMaxTiltDeg) {
+        target_deg > contract::kMaxTiltDeg ||
+        (target_deg > 0.0f && z_mm_ < contract::kMinTiltParkZMm)) {
         return StatusCode::OUT_OF_RANGE;
     }
 
-    const float clamped_speed = (std::isfinite(speed_deg_per_s) && speed_deg_per_s > 0.0f)
-                                    ? std::min(speed_deg_per_s, kMaxTiltSpeedDegPerS)
-                                    : kDefaultTiltSpeedDegPerS;
-    const auto target_steps = static_cast<int32_t>(std::lround(target_deg * kStepsPerDegTilt));
+    if (!std::isfinite(speed_deg_per_s) || speed_deg_per_s <= 0.0f) {
+        return StatusCode::OUT_OF_RANGE;
+    }
+    const float speed = std::min(speed_deg_per_s, kMaxTiltSpeedDegPerS);
+    const auto target_steps = std::min(kMaxTiltHomingSteps,
+        static_cast<int32_t>(std::lround(target_deg * kStepsPerDegTilt)));
     const int32_t delta_steps = target_steps - tilt_steps_;
-    const float max_sps = clamped_speed * kStepsPerDegTilt;
+    const float max_sps = speed * kStepsPerDegTilt;
+    if (max_sps < 1.0f) return StatusCode::OUT_OF_RANGE;
     const TrapezoidProfile profile = plan_trapezoid_profile(delta_steps, max_sps, kDefaultAccelSps2);
 
-    execute_profile(Pinout::kStepperTiltStep, Pinout::kStepperTiltDir, profile);
+    if (!execute_profile(Pinout::kStepperTiltStep, Pinout::kStepperTiltDir, profile)) {
+        return StatusCode::ENDSTOP_TRIGGERED;
+    }
 
     tilt_steps_ += delta_steps;
     tilt_deg_ = static_cast<float>(tilt_steps_) / kStepsPerDegTilt;
@@ -278,15 +314,19 @@ contract::StatusCode MotionController::move_rotate_deg(float target_deg,
         return StatusCode::OUT_OF_RANGE;
     }
 
-    const float clamped_speed = (std::isfinite(speed_deg_per_s) && speed_deg_per_s > 0.0f)
-                                    ? std::min(speed_deg_per_s, kMaxRotateSpeedDegPerS)
-                                    : kDefaultRotateSpeedDegPerS;
+    if (!std::isfinite(speed_deg_per_s) || speed_deg_per_s <= 0.0f) {
+        return StatusCode::OUT_OF_RANGE;
+    }
+    const float speed = std::min(speed_deg_per_s, kMaxRotateSpeedDegPerS);
     const auto target_steps = static_cast<int32_t>(std::lround(target_deg * kStepsPerDegRotate));
     const int32_t delta_steps = target_steps - rotate_steps_;
-    const float max_sps = clamped_speed * kStepsPerDegRotate;
+    const float max_sps = speed * kStepsPerDegRotate;
+    if (max_sps < 1.0f) return StatusCode::OUT_OF_RANGE;
     const TrapezoidProfile profile = plan_trapezoid_profile(delta_steps, max_sps, kDefaultAccelSps2);
 
-    execute_profile(Pinout::kStepperRotateStep, Pinout::kStepperRotateDir, profile);
+    if (!execute_profile(Pinout::kStepperRotateStep, Pinout::kStepperRotateDir, profile)) {
+        return StatusCode::ENDSTOP_TRIGGERED;
+    }
 
     rotate_steps_ += delta_steps;
     rotation_deg_ = static_cast<float>(rotate_steps_) / kStepsPerDegRotate;
@@ -303,19 +343,24 @@ contract::StatusCode MotionController::move_z_mm(float target_mm,
     }
     if (!std::isfinite(target_mm) ||
         target_mm < contract::kMinZMm ||
-        target_mm > contract::kMaxZMm) {
+        target_mm > contract::kMaxZMm ||
+        (target_mm < contract::kMinTiltParkZMm && tilt_steps_ != 0)) {
         return StatusCode::OUT_OF_RANGE;
     }
 
-    const float clamped_speed = (std::isfinite(speed_mm_per_s) && speed_mm_per_s > 0.0f)
-                                    ? std::min(speed_mm_per_s, kMaxZSpeedMmPerS)
-                                    : kDefaultZSpeedMmPerS;
+    if (!std::isfinite(speed_mm_per_s) || speed_mm_per_s <= 0.0f) {
+        return StatusCode::OUT_OF_RANGE;
+    }
+    const float speed = std::min(speed_mm_per_s, kMaxZSpeedMmPerS);
     const auto target_steps = static_cast<int32_t>(std::lround(target_mm * kStepsPerMmZ));
     const int32_t delta_steps = target_steps - z_steps_;
-    const float max_sps = clamped_speed * kStepsPerMmZ;
+    const float max_sps = speed * kStepsPerMmZ;
+    if (max_sps < 1.0f) return StatusCode::OUT_OF_RANGE;
     const TrapezoidProfile profile = plan_trapezoid_profile(delta_steps, max_sps, kDefaultAccelSps2);
 
-    execute_profile(Pinout::kStepperZStep, Pinout::kStepperZDir, profile);
+    if (!execute_profile(Pinout::kStepperZStep, Pinout::kStepperZDir, profile)) {
+        return StatusCode::ENDSTOP_TRIGGERED;
+    }
 
     z_steps_ += delta_steps;
     z_mm_ = static_cast<float>(z_steps_) / kStepsPerMmZ;

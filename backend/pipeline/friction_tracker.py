@@ -45,15 +45,22 @@ def track_incline_optical_flow(
         raise ValueError("px_per_m must be finite and > 0.")
     if not math.isfinite(test_angle_deg) or not (0.0 <= test_angle_deg <= 89.0):
         raise ValueError("test_angle_deg must be finite and in [0, 89].")
-    if frame_angles_deg is not None and len(frame_angles_deg) != len(frames):
-        raise ValueError("frame_angles_deg length must match frames length.")
+    if frame_angles_deg is not None:
+        if len(frame_angles_deg) != len(frames):
+            raise ValueError("frame_angles_deg length must match frames length.")
+        if not all(0.0 <= a <= 89.0 for a in frame_angles_deg):
+            raise ValueError("All frame angles must be finite and in [0, 89].")
 
     gray_frames: List[np.ndarray] = []
     expected_shape: Optional[Tuple[int, int]] = None
     for frame in frames:
         if frame.size == 0:
             raise ValueError("Empty frame encountered in track_incline_optical_flow.")
-        g = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else np.ascontiguousarray(frame, dtype=np.uint8)
+        if frame.dtype != np.uint8 or not (
+            frame.ndim == 2 or (frame.ndim == 3 and frame.shape[2] in (3, 4))
+        ):
+            raise ValueError("Expected uint8 grayscale, BGR or BGRA frames.")
+        g = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else np.ascontiguousarray(frame)
         if expected_shape is None:
             expected_shape = g.shape[:2]
         elif g.shape[:2] != expected_shape:
@@ -137,7 +144,7 @@ def track_incline_optical_flow(
         pts_curr = pts_next_2d[keep]
         pts_prev = pts_curr.reshape(-1, 1, 2).astype(np.float32)
 
-        M, _inliers = cv2.estimateAffinePartial2D(
+        M, inliers = cv2.estimateAffinePartial2D(
             pts_origin,
             pts_curr,
             method=cv2.RANSAC,
@@ -145,15 +152,18 @@ def track_incline_optical_flow(
             maxIters=1000,
             confidence=0.99,
         )
-        if M is None:
-            continue
+        if M is None or inliers is None or np.count_nonzero(inliers) < 4 or not np.isfinite(M).all():
+            break
+        inlier_mask = inliers.ravel().astype(bool)
+        pts_origin = pts_origin[inlier_mask]
+        pts_prev = pts_prev[inlier_mask]
 
-        # Measure displacement at the tracked feature centroid so pure rotation
-        # around an offset pivot does not pollute translation.
+        # The rectified camera's +X axis points downslope. Vertical jitter
+        # and uphill motion are not downslope slip.
         c0 = np.mean(pts_origin, axis=0)
         c_curr = (M[:, :2] @ c0) + M[:, 2]
         delta_px = c_curr - c0
-        dist_m = float(math.hypot(float(delta_px[0]), float(delta_px[1])) / px_per_m)
+        dist_m = float(delta_px[0]) / px_per_m
 
         rot_deg = float(math.degrees(math.atan2(float(M[1, 0]), float(M[0, 0]))))
 
@@ -176,24 +186,23 @@ def track_incline_optical_flow(
     accel_est = float(np.dot(x, s_arr) / denom) if denom > 1e-12 else 0.0
     s_pred = accel_est * x
 
-    # Pure tip-over shifts centroid laterally by ~L*sin(rot) without sustained slide;
-    # only classify slip when non-tipping displacement exceeds threshold (or large slide + tip).
-    slip_detected = bool(
-        (not tip_over_detected and peak_displacement_mm > SLIP_DISPLACEMENT_THRESHOLD_MM)
-        or (tip_over_detected and peak_displacement_mm > 35.0)
-    )
+    # Rotation about an unknown pivot can move the centroid arbitrarily far.
+    # This model cannot discriminate simultaneous tipping and sliding.
+    slip_detected = not tip_over_detected and peak_displacement_mm > SLIP_DISPLACEMENT_THRESHOLD_MM
 
     theta_rad = math.radians(test_angle_deg)
     cos_t = max(math.cos(theta_rad), 1e-6)
 
     mu_k_cv: Optional[float] = None
-    if slip_detected and not tip_over_detected and accel_est > 0.02:
+    complete = len(times_s) == len(frames)
+    if complete and frame_angles_deg is None and len(s_arr) >= 3 and slip_detected and accel_est > 0.02:
         mu_k_raw = math.tan(theta_rad) - accel_est / (GRAVITY_M_S2 * cos_t)
-        mu_k_cv = round(max(0.01, min(1.5, mu_k_raw)), 4)
+        if mu_k_raw >= 0.0:
+            mu_k_cv = round(mu_k_raw, 4)
 
     slip_onset_angle_deg: Optional[float] = None
     mu_s_cv: Optional[float] = None
-    if frame_angles_deg is not None and slip_detected:
+    if complete and frame_angles_deg is not None and np.ptp(frame_angles_deg) > 0.0 and slip_detected:
         onset_indices = np.where(s_arr * 1000.0 > SLIP_DISPLACEMENT_THRESHOLD_MM)[0]
         if len(onset_indices) > 0:
             onset_frame = int(round(t_arr[int(onset_indices[0])] * fps))
@@ -202,13 +211,17 @@ def track_incline_optical_flow(
             mu_s_cv = round(math.tan(math.radians(slip_onset_angle_deg)), 4)
 
     # Compute confidence from feature survival, temporal frame coverage, and quadratic fit R^2
-    surviving = int(len(pts_origin))
+    surviving = int(len(pts_origin)) if complete else 0
     survival_ratio = min(1.0, surviving / max(1.0, float(initial_count)))
     frame_coverage = min(1.0, len(times_s) / max(1.0, float(len(gray_frames))))
-    if slip_detected and not tip_over_detected and len(s_arr) >= 3:
+    if not complete or len(s_arr) < 3:
+        confidence = 0.0
+    elif slip_detected:
         ss_res = float(np.sum((s_arr - s_pred) ** 2))
         ss_tot = float(np.sum((s_arr - float(np.mean(s_arr))) ** 2))
         r2 = max(0.0, 1.0 - ss_res / max(ss_tot, 1e-12))
+        if r2 < 0.95:
+            mu_k_cv = None
         confidence = min(0.99, max(0.05, frame_coverage * (0.35 * survival_ratio + 0.65 * r2)))
     else:
         confidence = min(0.96, max(0.05, frame_coverage * (0.45 + 0.50 * survival_ratio)))

@@ -1,15 +1,15 @@
 ---
 title: "BaryTwin — Laikusbarát Elektronikai Bekötési & Indítási Útmutató"
-status: active
-last_updated: 2026-12-21
+status: draft
+last_updated: 2026-12-22
 tags: [twinforge, hardware, wiring, esp32-s3, power, tmc2209, hx711, beginner-guide]
 ---
 
-# BaryTwin — Laikusbarát Elektronikai Bekötési & Füstmentes Indítási Útmutató
+# BaryTwin — Elektronikai bekötési terv és nyitott ellenőrzések
 
 Vissza: [[00-MOC-Project-Hub]] | Nyomtatási útmutató: `cad/PRINT_AND_ASSEMBLY_GUIDE.md` | FabLab: [[fablab-equipment-inventory]]
 
-> **Cél:** Ez az útmutató lépésről-lépésre, teljesen közérthetően mutatja meg, melyik vezetéket hová dugd, hogy **100% biztosan ne süss meg egyetlen alkatrészt sem**, akkor sem, ha most először szerelsz össze ESP32-t vagy léptetőmotort!
+> **Ellenőrizetlen prototípusterv.** A szoftverteszt nem igazolja a bekötést vagy a fizikai védelmet. Az USB STOP futó mozgást nem tud megszakítani. Az összeszerelést a szerelési útmutató elején jelzett mechanikai kérdések lezárásáig fel kell függeszteni.
 
 ---
 
@@ -139,17 +139,13 @@ Az egyes motorok egyedi `STEP` és `DIR` lábai:
 **NEMA17 motor csatlakoztatása (`1A, 1B, 2A, 2B`):**
 - A NEMA17 motoron 4 vezeték (2 tekercs) van. Multiméterrel sípolós állásban keresd meg a két összetartozó párt (amelyik kettő sípol egymással, az az 1. tekercs → megy `1A`-ra és `1B`-re; a másik kettő a 2. tekercs → megy `2A`-ra és `2B`-re). *(Ha fordítva forog a motor, áramtalanítva csak fordítsd meg a 4-es csatlakozót 180°-kal!)*
 
-**TMC2209 áramkorlát (`Vref`) beállítása (1 perc / driver):**
-- Amikor a 3.3V/5V és 12V már rajta van (de a motorok állnak!), mérd meg a multiméterrel (`DC V 2V` állás) a fekete tüskével a **`GND`**-n, a pirossal pedig óvatosan a TMC2209 **kis fém potméter csavarjához** érintve a feszültséget.
-- Tekerd óvatosan (kerámia vagy szigetelt kis csavarhúzóval!), amíg **`0.75 – 0.85 V`** nem lesz! Így erősek a motorok, de nem melegszenek túl és nem olvasztják meg a 3D-nyomtatott PETG tartót.
+**TMC2209 áramkorlát.** A korábbi egységes Vref-ajánlást visszavontuk. A pontos driver, motor, áramérzékelő ellenállás, tápellátás és hűtés együttes ellenőrzése még hiányzik.
 
 ---
 
-### 6. SZAKASZ — Az 5-Lépéses Füstmentes Első Bekapcsolás!
+### 6. Átvételi feltételek a motoros mérés előtt
 
-Kövesd szigorúan ezt a sorrendet:
-- [ ] **1. Szakadásvizsgálat (Áram NÉLKÜL!):** Multiméter sípolós állásban érintsd össze a `12V`–`GND`, `5V`–`GND` és `3.3V`–`GND` pontokat. **NEM szabad folyamatosan sípolnia!** *(Egy pici pillanatnyi csippanás a kondenzátorok töltődése miatt normális, de folyamatos sípolás = zárlat → keresd meg, mielőtt áramot adsz rá!)*
-- [ ] **2. Csak USB-C (12V tápegység még KIHÚZVA!):** Dugd össze az ESP32-S3-at a Mac-eddel USB-C kábellel. Az ESP32 kék/piros LED-je kigyullad, semmi nem forrósodik.
-- [ ] **3. Szenzor-teszt USB-n:** Nyisd meg a soros monitort (`921600 baud`), és küldd el: `{"seq":1,"cmd":"READ_SENSORS"}`. Ellenőrizd, hogy jön vissza JSON válasz, és ha ujjal megnyomod az endstopokat, `true`-ra váltanak!
-- [ ] **4. 12V bekapcsolása & `HOME` ujj-teszt:** Ellenőrizd, hogy mindhárom motor be van dugva, dugd be a 12V-ot, majd küldd el a `{"seq":2,"cmd":"HOME"}` parancsot! Először **ujjal nyomd meg az endstopot**, hogy lásd, a motor azonnal megáll!
-- [ ] **5. BaryTwin Web UI indítása & Fázis 0 üres-asztal tára:** Futtasd a terminálban a `./scripts/dev.sh` parancsot, nyisd meg a `http://127.0.0.1:5173/` oldalt, a jobb oldali panelen válts **`ESP32 SERIAL`** módra, válaszd ki a `/dev/cu.usbmodem...` portot és kattints a **`Connect`** gombra. **ÜRES asztallal** kattints a **`Zero Empty Table (Phase 0)`** gombra (felveszi a 5 szögű billentési tárát + a 72 pontos 3D mágneses háttérteret!), majd tedd rá a mérendő tárgyat és nyomd meg a **`Run Scan`** gombot!
+- A mechanikai ütközések, a tápellátás és a védelem független felülvizsgálata nyitott. Az USB STOP csak az aktuális parancs befejezése után futhat le.
+- A kapcsolók, a motorirányok és a szenzorok ellenőrzése külön próba. A `READ_SENSORS` válasz csak a jelentett értékeket mutatja. A szoftver a Z és a forgás helyzetét lépésekből becsüli.
+- A névleges 420 számlálás/gramm érzékenység és az előterhelés csatornánként mérendő. A Fázis 0 motorokat mozgat, öt billentési és 72 mágneses referenciapontot vesz fel. A tárgy a teljes folyamat alatt legyen távol.
+- A terhelt súlypontmérés 32°-ig billent. A tárgy nem csúszhat és nem borulhat. Az üres méréskor is jelen lévő, változatlan befogó és a független leállítás igazolása nélkül a terhelt próba nincs jóváhagyva. Lásd [[2026-12-22-devlog]].

@@ -123,6 +123,10 @@ std::array<uint8_t, 3> encode_ws2812b_grb(uint8_t brightness, bool cross_pol) no
 void SensorHub::init() noexcept {
     using contract::Pinout;
 
+    is_tared_ = false;
+    tare_offsets_ = {};
+    last_hx711_ok_ = last_imu_ok_ = last_mag_ok_ = false;
+
     // 3x HX711 synchronized pins (common SCK idle LOW)
     pinMode(Pinout::kHx711Sck, kPinModeOutput);
     digitalWrite(Pinout::kHx711Sck, kLevelLow);
@@ -152,6 +156,7 @@ void SensorHub::init() noexcept {
         val = static_cast<uint8_t>(Wire.read());
         return true;
     };
+    imu_configured_ = true;
     uint8_t who = 0;
     if (read_reg8(kLsm6dsoI2cAddrSparkFun, kLsm6dsoRegWhoAmI, who) && who == kLsm6dsoWhoAmIVal) {
         imu_chip_ = ImuChipType::LSM6DSO;
@@ -168,27 +173,26 @@ void SensorHub::init() noexcept {
         imu_chip_ = ImuChipType::MPU6050;
         lsm6dso_addr_ = kMpu6050I2cAddrAlt;
     } else {
-        imu_chip_ = ImuChipType::LSM6DSO;
-        lsm6dso_addr_ = kLsm6dsoI2cAddrSparkFun;
+        imu_configured_ = false;
     }
 
-    if (imu_chip_ == ImuChipType::LSM6DSO) {
+    if (imu_configured_ && imu_chip_ == ImuChipType::LSM6DSO) {
         // Wake LSM6DSO accelerometer from power-down (BDU=1, IF_INC=1, ODR=104Hz, +/-2g)
         Wire.beginTransmission(lsm6dso_addr_);
         Wire.write(kLsm6dsoRegCtrl3C);
         Wire.write(kLsm6dsoCtrl3CBduIfInc);
-        Wire.endTransmission();
+        if (Wire.endTransmission() != 0) imu_configured_ = false;
 
         Wire.beginTransmission(lsm6dso_addr_);
         Wire.write(kLsm6dsoRegCtrl1Xl);
         Wire.write(kLsm6dsoCtrl1Xl104Hz2g);
-        Wire.endTransmission();
-    } else {
+        if (Wire.endTransmission() != 0) imu_configured_ = false;
+    } else if (imu_configured_) {
         // Wake MPU6050 from sleep mode (PWR_MGMT_1 = 0x00, default +/-2g accel)
         Wire.beginTransmission(lsm6dso_addr_);
         Wire.write(kMpu6050RegPwrMgmt1);
         Wire.write(static_cast<uint8_t>(0x00));
-        Wire.endTransmission();
+        if (Wire.endTransmission() != 0) imu_configured_ = false;
     }
 
 #if BARYTWIN_USE_FASTLED
@@ -226,7 +230,6 @@ std::array<int32_t, contract::kLoadCellCount> SensorHub::read_hx711_raw_sync() n
         last_hx711_ok_ = false;
         return tare_offsets_;
     }
-    last_hx711_ok_ = true;
 
     std::array<uint32_t, contract::kLoadCellCount> raw = {0u, 0u, 0u};
     for (int bit = 0; bit < 24; ++bit) {
@@ -249,6 +252,13 @@ std::array<int32_t, contract::kLoadCellCount> SensorHub::read_hx711_raw_sync() n
     interrupts();
     delayMicroseconds(1);
 
+    // A stuck-low DOUT also looks ready before clocking. Confirm all
+    // converters released DOUT after the gain pulse.
+    if (!digitalRead(Pinout::kHx711Dout1) || !digitalRead(Pinout::kHx711Dout2) ||
+        !digitalRead(Pinout::kHx711Dout3)) {
+        last_hx711_ok_ = false;
+        return {};
+    }
     std::array<int32_t, contract::kLoadCellCount> signed_counts{};
     for (std::size_t i = 0; i < contract::kLoadCellCount; ++i) {
         // Sign-extend 24-bit two's complement to 32-bit int32_t
@@ -257,10 +267,12 @@ std::array<int32_t, contract::kLoadCellCount> SensorHub::read_hx711_raw_sync() n
         }
         signed_counts[i] = static_cast<int32_t>(raw[i]);
     }
-    return signed_counts;
 #else
-    return sim_hx711_raw_;
+    const auto signed_counts = sim_hx711_raw_;
 #endif
+    last_hx711_ok_ = std::all_of(signed_counts.begin(), signed_counts.end(),
+        [](int32_t v) { return v > -8388608 && v < 8388607; });
+    return signed_counts;
 }
 
 void SensorHub::set_calibration(
@@ -273,10 +285,13 @@ void SensorHub::set_calibration(
 }
 
 void SensorHub::tare(std::size_t samples) noexcept {
-    const std::size_t n = std::max<std::size_t>(1u, samples);
+    is_tared_ = false;
+    if (samples == 0) return;
+    const auto n = samples;
     std::array<int64_t, contract::kLoadCellCount> sums = {0, 0, 0};
     for (std::size_t s = 0; s < n; ++s) {
         const auto reading = read_hx711_raw_sync();
+        if (!last_hx711_ok_) return;
         for (std::size_t i = 0; i < contract::kLoadCellCount; ++i) {
             sums[i] += static_cast<int64_t>(reading[i]);
         }
@@ -298,6 +313,8 @@ std::array<float, contract::kLoadCellCount> SensorHub::read_load_cells_g() noexc
 
 std::array<float, 3> SensorHub::read_accel_mps2() noexcept {
 #ifdef ARDUINO
+    last_imu_ok_ = false;
+    if (!imu_configured_) return {};
     // Read 6 accel bytes from auto-detected IMU (LSM6DSO 0x28 LE or MPU6050 0x3B BE)
     const uint8_t reg = (imu_chip_ == ImuChipType::LSM6DSO)
                             ? static_cast<uint8_t>(0x28)
@@ -306,13 +323,21 @@ std::array<float, 3> SensorHub::read_accel_mps2() noexcept {
     Wire.write(reg);
     if (Wire.endTransmission(false) == 0 && Wire.requestFrom(lsm6dso_addr_, static_cast<uint8_t>(6)) == 6) {
         uint8_t raw[6];
-        for (int i = 0; i < 6; ++i) raw[i] = static_cast<uint8_t>(Wire.read());
+        for (auto& byte : raw) {
+            const int value = Wire.read();
+            if (value < 0) return {};
+            byte = static_cast<uint8_t>(value);
+        }
+        last_imu_ok_ = true;
         return (imu_chip_ == ImuChipType::LSM6DSO)
                    ? unpack_lsm6dso_accel_mps2(raw)
                    : unpack_mpu6050_accel_mps2(raw);
     }
-#endif
+    return {};
+#else
+    last_imu_ok_ = true;
     return sim_accel_mps2_;
+#endif
 }
 
 float SensorHub::read_imu_tilt_deg() noexcept {
@@ -323,19 +348,38 @@ float SensorHub::read_imu_tilt_deg() noexcept {
 std::array<float, 3> SensorHub::read_mag_uT() noexcept {
 #ifdef ARDUINO
     // MMC5983MA I2C1 (0x30): SET -> TM_M -> read 18-bit XYZ -> RESET -> TM_M -> read 18-bit XYZ
-    constexpr uint8_t kMmcAddr = 0x30;
+    last_mag_ok_ = false;
+    constexpr uint8_t kMmcAddr = kMmc5983maI2cAddr;
+    constexpr uint8_t kStatus = 0x08;
+    constexpr uint8_t kMeasDone = 0x01;
     constexpr uint8_t kRegCtrl0 = 0x09;
     auto measure_phase = [&](uint8_t set_reset_cmd, std::array<int32_t, 3>& out_counts) -> bool {
         Wire1.beginTransmission(kMmcAddr);
         Wire1.write(kRegCtrl0);
         Wire1.write(set_reset_cmd);  // SET=0x08 or RESET=0x10
         if (Wire1.endTransmission() != 0) return false;
-        delayMicroseconds(1000);  // >= 1 ms MEMSIC charge-pump capacitor settle margin
+        delayMicroseconds(1000);
+        // Clear any previous completion before starting this conversion.
+        Wire1.beginTransmission(kMmcAddr);
+        Wire1.write(kStatus);
+        Wire1.write(kMeasDone);
+        if (Wire1.endTransmission() != 0) return false;
         Wire1.beginTransmission(kMmcAddr);
         Wire1.write(kRegCtrl0);
         Wire1.write(static_cast<uint8_t>(0x01));  // TM_M trigger
         if (Wire1.endTransmission() != 0) return false;
-        delayMicroseconds(9000);
+        // MEMSIC MMC5983MA Rev A, pp. 14,17: poll Meas_M_Done.
+        for (int attempt = 0; ; ++attempt) {
+            if (attempt == 20) return false;
+            delayMicroseconds(1000);
+            Wire1.beginTransmission(kMmcAddr);
+            Wire1.write(kStatus);
+            if (Wire1.endTransmission(false) != 0 ||
+                Wire1.requestFrom(kMmcAddr, static_cast<uint8_t>(1)) != 1) return false;
+            const int status = Wire1.read();
+            if (status < 0 || status == 0xff) return false;
+            if (status & kMeasDone) break;
+        }
         Wire1.beginTransmission(kMmcAddr);
         Wire1.write(static_cast<uint8_t>(0x00));
         if (Wire1.endTransmission(false) != 0 ||
@@ -343,10 +387,17 @@ std::array<float, 3> SensorHub::read_mag_uT() noexcept {
             return false;
         }
         uint8_t b[7];
-        for (int i = 0; i < 7; ++i) b[i] = static_cast<uint8_t>(Wire1.read());
+        for (auto& byte : b) {
+            const int value = Wire1.read();
+            if (value < 0) return false;
+            byte = static_cast<uint8_t>(value);
+        }
         const uint32_t x18 = (static_cast<uint32_t>(b[0]) << 10) | (static_cast<uint32_t>(b[1]) << 2) | ((b[6] >> 6) & 0x03u);
         const uint32_t y18 = (static_cast<uint32_t>(b[2]) << 10) | (static_cast<uint32_t>(b[3]) << 2) | ((b[6] >> 4) & 0x03u);
         const uint32_t z18 = (static_cast<uint32_t>(b[4]) << 10) | (static_cast<uint32_t>(b[5]) << 2) | ((b[6] >> 2) & 0x03u);
+        for (auto v : {x18, y18, z18}) {
+            if (v == 0 || v == 0x3ffffu) return false;  // 18-bit saturation
+        }
         out_counts = {
             static_cast<int32_t>(x18) - 131072,
             static_cast<int32_t>(y18) - 131072,
@@ -356,11 +407,17 @@ std::array<float, 3> SensorHub::read_mag_uT() noexcept {
     };
     std::array<int32_t, 3> set_c{};
     std::array<int32_t, 3> rst_c{};
-    if (measure_phase(0x08u, set_c) && measure_phase(0x10u, rst_c)) {
-        return compute_mmc5983ma_set_reset_uT(set_c, rst_c);
+    last_mag_ok_ = measure_phase(0x08u, set_c) && measure_phase(0x10u, rst_c);
+    if (!last_mag_ok_) return {};
+    return compute_mmc5983ma_set_reset_uT(set_c, rst_c);
+#else
+    last_mag_ok_ = true;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const auto a = sim_mag_set_counts_[i], b = sim_mag_reset_counts_[i];
+        if (a <= 0 || a >= 0x3ffff || b <= 0 || b >= 0x3ffff) last_mag_ok_ = false;
     }
-#endif
     return compute_mmc5983ma_set_reset_uT(sim_mag_set_counts_, sim_mag_reset_counts_);
+#endif
 }
 
 void SensorHub::set_led(uint8_t brightness, bool cross_pol) noexcept {
@@ -421,6 +478,13 @@ contract::SensorSnapshot SensorHub::sample_all(float tilt_deg,
     snap.load_cells_g = read_load_cells_g();
     snap.mag_uT = read_mag_uT();
     snap.accel_mps2 = read_accel_mps2();
+    const auto& a = snap.accel_mps2;
+    const float norm2 = a[0]*a[0] + a[1]*a[1] + a[2]*a[2];
+    // Pitch alone cannot detect sideways roll, even with a perfect 1 g reading.
+    constexpr float g2 = contract::kGravityMps2 * contract::kGravityMps2;
+    constexpr float max_roll_deg = 2.0f;
+    last_imu_ok_ = last_imu_ok_ && a[2] > 0 && norm2 >= 0.64f*g2 && norm2 <= 1.44f*g2 &&
+                   std::fabs(std::atan2(a[1], a[2]) * kRadToDeg) <= max_roll_deg;
     snap.endstop_tilt_home = endstop_tilt_home;
     snap.endstop_z_home = endstop_z_home;
     snap.timestamp_ms = timestamp_ms;

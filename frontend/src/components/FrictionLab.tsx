@@ -3,10 +3,13 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { Activity, Eye, Gauge, Pause, Play, RotateCcw, TrendingUp } from 'lucide-react';
 import type { DigitalTwinResult, SurfaceType } from '../types/twin';
-import { backendToThree } from '../utils/coords';
+import {
+  createIncline, downRamp, objectStartTransform, tiltQuaternion,
+  RAMP_HALF_LEN, RAMP_HALF_THICK, RAMP_HALF_WIDTH, START_ALONG_RAMP, STEP_S,
+} from '../utils/incline';
 
 interface FrictionLabProps {
-  twin: DigitalTwinResult | null;
+  twin: DigitalTwinResult;
   selectedSurface: SurfaceType;
   onSelectSurface: (surface: SurfaceType) => void;
 }
@@ -29,40 +32,11 @@ function ensureRapierInit(): Promise<void> {
   return rapierInitPromise;
 }
 
-const FALLBACK_FRICTION: Record<SurfaceType, { mu_s: number; mu_k: number }> = {
-  acrylic: { mu_s: 0.28, mu_k: 0.22 },
-  fabric: { mu_s: 0.48, mu_k: 0.40 },
-  silicone: { mu_s: 0.72, mu_k: 0.61 },
-};
-
 const SURFACE_COLORS: Record<SurfaceType, { hex: string; label: string }> = {
   acrylic: { hex: '#1e3a5f', label: 'Acrylic' },
   fabric: { hex: '#3b2f5c', label: 'Fabric' },
   silicone: { hex: '#134e4a', label: 'Silicone' },
 };
-
-const RAMP_HALF_LEN = 0.22; // 44 cm ramp length
-const RAMP_HALF_THICK = 0.006;
-const RAMP_HALF_WIDTH = 0.085;
-const START_ALONG_RAMP = -0.12; // start 12 cm up-slope from pivot
-
-function tiltQuaternion(tiltDeg: number): { x: number; y: number; z: number; w: number } {
-  const rad = (-tiltDeg * Math.PI) / 180;
-  return {
-    x: 0,
-    y: 0,
-    z: Math.sin(rad / 2),
-    w: Math.cos(rad / 2),
-  };
-}
-
-function objectStartTransform(tiltDeg: number, halfHeight: number) {
-  const rad = (tiltDeg * Math.PI) / 180;
-  const normalOffset = RAMP_HALF_THICK + halfHeight + 0.0005;
-  const x = START_ALONG_RAMP * Math.cos(rad) + normalOffset * Math.sin(rad);
-  const y = -START_ALONG_RAMP * Math.sin(rad) + normalOffset * Math.cos(rad);
-  return { x, y, z: 0, q: tiltQuaternion(tiltDeg) };
-}
 
 export function FrictionLab({ twin, selectedSurface, onSelectSurface }: FrictionLabProps) {
   const [tiltDeg, setTiltDeg] = useState<number>(12);
@@ -70,6 +44,7 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
   const [isAutoRamping, setIsAutoRamping] = useState<boolean>(false);
   const [rapierReady, setRapierReady] = useState<boolean>(false);
   const [rapierError, setRapierError] = useState<string | null>(null);
+  const [rotated, setRotated] = useState(false);
   const [slipping, setSlipping] = useState<boolean>(false);
   const [displacementMm, setDisplacementMm] = useState<number>(0);
   const [simTimeS, setSimTimeS] = useState<number>(0);
@@ -77,10 +52,7 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
     { t: 0, displacementMm: 0, tiltDeg: 12 },
   ]);
 
-  const friction = useMemo(() => {
-    const sf = twin?.physics_com.surface_friction?.[selectedSurface];
-    return sf ?? FALLBACK_FRICTION[selectedSurface];
-  }, [twin, selectedSurface]);
+  const friction = twin.physics_com.surface_friction[selectedSurface];
 
   const criticalAngleDeg = useMemo(
     () => (Math.atan(friction.mu_s) * 180) / Math.PI,
@@ -88,12 +60,12 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
   );
   const exceedsCeiling = criticalAngleDeg > 40.0;
 
-  const massKg = twin?.physics_com.mass_kg ?? 0.245;
-  const dimsM = twin?.geometry.dimensions_m ?? [0.06, 0.06, 0.06];
+  const massKg = twin.physics_com.mass_kg;
+  const dimsM = twin.geometry.dimensions_m;
   // Convert backend Z-up dimensions [dx, dy, dz] -> Three.js Y-up [dx, dz, dy]
-  const boxHalfX = Math.max(0.015, dimsM[0] / 2);
-  const boxHalfY = Math.max(0.012, dimsM[2] / 2);
-  const boxHalfZ = Math.max(0.015, dimsM[1] / 2);
+  const boxHalfX = dimsM[0] / 2;
+  const boxHalfY = dimsM[2] / 2;
+  const boxHalfZ = dimsM[1] / 2;
 
   // Refs for physics + Three.js loop
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -112,19 +84,18 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
     isAutoRamping: false,
     slipping: false,
     simTime: 0,
-    startX: 0,
-    startY: 0,
+    rotated: false,
     lastUiUpdate: 0,
+    surface: selectedSurface,
     muS: friction.mu_s,
     muK: friction.mu_k,
-    boxHalfY,
   });
 
   stateRef.current.isRunning = isRunning;
   stateRef.current.isAutoRamping = isAutoRamping;
+  stateRef.current.surface = selectedSurface;
   stateRef.current.muS = friction.mu_s;
   stateRef.current.muK = friction.mu_k;
-  stateRef.current.boxHalfY = boxHalfY;
 
   const resetPhysicsPose = useCallback(
     (angleDeg: number) => {
@@ -137,8 +108,8 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
       stateRef.current.tiltDeg = angleDeg;
       stateRef.current.slipping = false;
       stateRef.current.simTime = 0;
-      stateRef.current.startX = pose.x;
-      stateRef.current.startY = pose.y;
+      stateRef.current.rotated = false;
+      setRotated(false);
 
       if (worldRef.current && rampBody) {
         rampBody.setTranslation({ x: 0, y: 0, z: 0 }, true);
@@ -197,76 +168,14 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
       if (cancelled || !container) return;
 
       // Build Rapier world
-      const world = new RAPIER.World({ x: 0.0, y: -9.81, z: 0.0 });
-      world.timestep = 1 / 120;
+      const world = new RAPIER.World({ x: 0.0, y: -9.80665, z: 0.0 });
       worldRef.current = world;
 
-      const initPose = objectStartTransform(stateRef.current.tiltDeg, boxHalfY);
-      stateRef.current.startX = initPose.x;
-      stateRef.current.startY = initPose.y;
-
-      const rampBody = world.createRigidBody(
-        RAPIER.RigidBodyDesc.kinematicPositionBased()
-          .setTranslation(0, 0, 0)
-          .setRotation(initPose.q)
-      );
-      const rampCollider = world.createCollider(
-        RAPIER.ColliderDesc.cuboid(RAMP_HALF_LEN, RAMP_HALF_THICK, RAMP_HALF_WIDTH)
-          .setFriction(friction.mu_s)
-          .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
-          .setRestitution(0.0),
-        rampBody
-      );
+      const { rampBody, rampCollider, objBody, objCollider, initPose, comOffsetX, comOffsetY, comOffsetZ } =
+        createIncline(world, stateRef.current.tiltDeg, stateRef.current.muS, massKg,
+          twin.physics_com.com_m, [boxHalfX, boxHalfY, boxHalfZ]);
       rampBodyRef.current = rampBody;
       rampColliderRef.current = rampCollider;
-
-      // Compute measured off-center 3D CoM relative to box center in Y-up coordinates
-      let comOffsetX = 0;
-      let comOffsetY = 0;
-      let comOffsetZ = 0;
-      if (twin) {
-        const [cx, cy, cz] = backendToThree(twin.physics_com.com_m);
-        const clamp = (v: number, limit: number) =>
-          Number.isFinite(v) ? Math.max(-limit, Math.min(limit, v)) : 0;
-        comOffsetX = clamp(cx, boxHalfX * 0.9);
-        comOffsetY = clamp(cy - boxHalfY, boxHalfY * 0.9);
-        comOffsetZ = clamp(cz, boxHalfZ * 0.9);
-      }
-
-      const safeMass = Math.max(0.01, Number.isFinite(massKg) ? massKg : 0.245);
-      const lx = boxHalfX * 2;
-      const ly = boxHalfY * 2;
-      const lz = boxHalfZ * 2;
-      const ix = Math.max(1e-6, (safeMass / 12) * (ly * ly + lz * lz));
-      const iy = Math.max(1e-6, (safeMass / 12) * (lx * lx + lz * lz));
-      const iz = Math.max(1e-6, (safeMass / 12) * (lx * lx + ly * ly));
-
-      const objBody = world.createRigidBody(
-        RAPIER.RigidBodyDesc.dynamic()
-          .setTranslation(initPose.x, initPose.y, initPose.z)
-          .setRotation(initPose.q)
-          .setLinearDamping(0.02)
-          .setAngularDamping(0.25)
-      );
-      const objCollider = world.createCollider(
-        RAPIER.ColliderDesc.cuboid(boxHalfX, boxHalfY, boxHalfZ)
-          .setDensity(0.0)
-          .setFriction(friction.mu_s)
-          .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
-          .setRestitution(0.0),
-        objBody
-      );
-      try {
-        objBody.setAdditionalMassProperties(
-          safeMass,
-          { x: comOffsetX, y: comOffsetY, z: comOffsetZ },
-          { x: ix, y: iy, z: iz },
-          { x: 0, y: 0, z: 0, w: 1 },
-          true
-        );
-      } catch {
-        objCollider.setMass(safeMass);
-      }
       objBodyRef.current = objBody;
       objColliderRef.current = objCollider;
 
@@ -305,7 +214,7 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
 
       // Ramp visual mesh
       const rampMat = new THREE.MeshStandardMaterial({
-        color: SURFACE_COLORS[selectedSurface].hex,
+        color: SURFACE_COLORS[stateRef.current.surface].hex,
         roughness: 0.55,
         metalness: 0.2,
       });
@@ -334,8 +243,9 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
       // CoM dot positioned at the exact same measured 3D CoM offset as Rapier mass properties
       const comDot = new THREE.Mesh(
         new THREE.SphereGeometry(0.005, 16, 16),
-        new THREE.MeshBasicMaterial({ color: '#f59e0b' })
+        new THREE.MeshBasicMaterial({ color: '#f59e0b', depthTest: false })
       );
+      comDot.renderOrder = 1;
       comDot.position.set(comOffsetX, comOffsetY, comOffsetZ);
       objMesh.add(comDot);
       activeScene.add(objMesh);
@@ -355,16 +265,22 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
 
       setRapierReady(true);
 
+      let previousMs = performance.now();
+      let accumulator = 0;
       const stepLoop = (nowMs: number) => {
         if (cancelled) return;
         rafId = window.requestAnimationFrame(stepLoop);
 
         const st = stateRef.current;
+        // Fixed steps follow elapsed time on both 30 Hz and 120 Hz displays.
+        // Do not simulate minutes of catch-up after returning from a background tab.
+        accumulator = st.isRunning ? accumulator + Math.max(0, Math.min(0.1, (nowMs - previousMs) / 1000)) : 0;
+        previousMs = nowMs;
         if (st.isRunning && worldRef.current && rampBodyRef.current && objBodyRef.current) {
-          // 2 substeps @ 120Hz = 1/60s per animation frame
-          const dt = 1 / 120;
+          const dt = STEP_S;
           const rampRateDegPerSec = 4.0;
-          for (let sub = 0; sub < 2; sub++) {
+          while (accumulator >= dt) {
+            accumulator -= dt;
             let omegaZ = 0;
             if (st.isAutoRamping && st.tiltDeg < 40) {
               const prevDeg = st.tiltDeg;
@@ -372,12 +288,6 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
               omegaZ = -((st.tiltDeg - prevDeg) * (Math.PI / 180)) / dt;
               const q = tiltQuaternion(st.tiltDeg);
               rampBodyRef.current.setNextKinematicRotation(q);
-              // Update start reference along ramp while not yet slipping
-              if (!st.slipping) {
-                const refPose = objectStartTransform(st.tiltDeg, st.boxHalfY);
-                st.startX = refPose.x;
-                st.startY = refPose.y;
-              }
             }
 
             worldRef.current.step();
@@ -386,15 +296,22 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
             // Relative velocity wrt rotating ramp: v_rel = v_obj - (omega x r)
             const posNow = objBodyRef.current.translation();
             const vel = objBodyRef.current.linvel();
-            const vRampX = -omegaZ * posNow.y;
-            const vRampY = omegaZ * posNow.x;
+            const com = objBodyRef.current.worldCom();
+            const vRampX = -omegaZ * com.y;
+            const vRampY = omegaZ * com.x;
             const radSub = (st.tiltDeg * Math.PI) / 180;
             const vRelDown =
               (vel.x - vRampX) * Math.cos(radSub) - (vel.y - vRampY) * Math.sin(radSub);
-            const distSub =
-              (posNow.x - st.startX) * Math.cos(radSub) -
-              (posNow.y - st.startY) * Math.sin(radSub);
-
+            const distSub = downRamp(posNow, st.tiltDeg);
+            const rotation = objBodyRef.current.rotation();
+            const ramp = rampBodyRef.current.rotation();
+            const alignment = Math.abs(rotation.z * ramp.z + rotation.w * ramp.w);
+            // Once the box rotates by 5° relative to the ramp, its center motion
+            // can no longer be interpreted as sliding displacement.
+            if (alignment < Math.cos(2.5 * Math.PI / 180)) {
+              st.rotated = true;
+              break;
+            }
             if (!st.slipping && vRelDown > 0.008 && distSub > 0.001) {
               st.slipping = true;
               rampColliderRef.current?.setFriction(st.muK);
@@ -411,14 +328,12 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
           objMesh.position.set(oPos.x, oPos.y, oPos.z);
           objMesh.quaternion.set(oRot.x, oRot.y, oRot.z, oRot.w);
 
-          const rad = (st.tiltDeg * Math.PI) / 180;
-          const downDistM =
-            (oPos.x - st.startX) * Math.cos(rad) - (oPos.y - st.startY) * Math.sin(rad);
+          const downDistM = downRamp(oPos, st.tiltDeg);
           const distMm = Math.max(0, downDistM * 1000);
 
           // Stop once object slides past ramp edge or auto-ramp finishes at 40 deg without slipping
           if (
-            downDistM > RAMP_HALF_LEN - START_ALONG_RAMP + 0.02 ||
+            st.rotated || downDistM > RAMP_HALF_LEN - START_ALONG_RAMP ||
             oPos.y < -0.18 ||
             (st.isAutoRamping && st.tiltDeg >= 40 && !st.slipping && st.simTime > 10.6)
           ) {
@@ -428,7 +343,8 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
             setIsAutoRamping(false);
           }
 
-          if (nowMs - st.lastUiUpdate > 65) {
+          if (!st.isRunning || nowMs - st.lastUiUpdate > 65) {
+            setRotated(st.rotated);
             st.lastUiUpdate = nowMs;
             setTiltDeg(Number(st.tiltDeg.toFixed(1)));
             setSlipping(st.slipping);
@@ -454,7 +370,12 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
       rafId = window.requestAnimationFrame(stepLoop);
     }
 
-    void setup();
+    void setup().catch((err) => {
+      if (!cancelled) {
+        setRapierReady(false);
+        setRapierError(err instanceof Error ? err.message : 'Failed to initialize the incline simulation.');
+      }
+    });
 
     return () => {
       cancelled = true;
@@ -512,6 +433,9 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
 
   const handleTogglePlay = () => {
     if (!rapierReady) return;
+    if (rotated || displacementMm >= (RAMP_HALF_LEN - START_ALONG_RAMP) * 1000) {
+      resetPhysicsPose(tiltDeg);
+    }
     setIsAutoRamping(false);
     setIsRunning((prev) => !prev);
   };
@@ -549,10 +473,10 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
 
   const criticalPct = Math.min(100, (criticalAngleDeg / 40) * 100);
 
-  // Build Measured (120 fps) vs. Calibrated MuJoCo Sim2Real dual-line SVG data
+  // Build Synthetic reference vs. Calibrated MuJoCo Sim2Real dual-line SVG data
   const sim2realChart = useMemo(() => {
-    const s2r = twin?.sim2real;
-    if (!s2r) return null;
+    const s2r = twin.sim2real;
+    if (!s2r?.slipped || s2r.surface !== selectedSurface) return null;
     const measured = s2r.measured_curve ?? [];
     const simulated = s2r.simulated_curve ?? [];
     const allPts = [...measured, ...simulated];
@@ -593,7 +517,7 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
       simulatedPath: buildPath(simulated),
       measuredDots,
     };
-  }, [twin?.sim2real]);
+  }, [twin.sim2real, selectedSurface]);
 
   return (
     <section className="flex min-h-full flex-col divide-y divide-surface-700 bg-[#0d0f13]">
@@ -602,25 +526,26 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
         <div className="flex items-center gap-2">
           <Gauge className="h-3.5 w-3.5 stroke-[1.75] text-zinc-400" />
           <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-200">
-            Friction Lab — 0°–40° Rapier.js Incline
+            Rapier.js · Box approximation · 0°–40°
           </h2>
         </div>
         <div className="flex items-center gap-3 font-mono text-[10px] tabular-nums">
           <span
             className={`inline-flex items-center gap-1.5 font-medium ${
-              slipping ? 'text-rose-300' : 'text-emerald-400'
+              rotated || slipping ? 'text-rose-300' : 'text-zinc-300'
             }`}
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                slipping ? 'bg-rose-400' : 'bg-emerald-400'
+                rotated || slipping ? 'bg-rose-400' : 'bg-zinc-400'
               }`}
             />
-            {slipping ? 'SLIPPING (μk ACTIVE)' : 'STATIC GRIP (μs)'}
+            {rotated ? 'ROTATION > 5° · STOPPED'
+              : slipping ? 'SLIDING (μk)' : simTimeS === 0 ? 'IDLE' : 'NO SLIP DETECTED'}
           </span>
           <span className="h-3 w-px bg-surface-700" />
           <span className="text-zinc-500">
-            {rapierReady ? 'RAPIER WASM READY' : rapierError ? 'WASM ERROR' : 'LOADING WASM...'}
+            {rapierReady ? 'RAPIER WASM READY' : rapierError ? 'SIMULATION UNAVAILABLE' : 'LOADING WASM...'}
           </span>
         </div>
       </div>
@@ -654,7 +579,7 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
           <div className="grid grid-cols-3 divide-x divide-surface-700">
             {(['acrylic', 'fabric', 'silicone'] as SurfaceType[]).map((s) => {
               const active = selectedSurface === s;
-              const f = twin?.physics_com.surface_friction?.[s] ?? FALLBACK_FRICTION[s];
+              const f = twin.physics_com.surface_friction[s];
               return (
                 <button
                   key={s}
@@ -728,7 +653,7 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
               disabled={!rapierReady}
               className="flex items-center justify-center gap-1.5 bg-zinc-100 px-3 py-2 font-mono text-[11px] font-semibold uppercase text-zinc-950 transition-colors hover:bg-white disabled:opacity-40"
             >
-              {isRunning && !isAutoRamping ? (
+              {isRunning ? (
                 <>
                   <Pause className="h-3.5 w-3.5" /> Pause
                 </>
@@ -793,10 +718,15 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
       </div>
 
       {/* Lower Split: OpenCV Optical Flow Table + MuJoCo Sim2Real Curve */}
-      {(twin?.optical_flow || sim2realChart) && (
+      {twin.surface === selectedSurface && twin.sim2real && !twin.sim2real.slipped && (
+        <div className="px-3 py-2 font-mono text-xs text-amber-300">
+          No slip at {twin.sim2real.test_angle_deg.toFixed(1)}°. Kinetic friction was not fitted.
+        </div>
+      )}
+      {twin.surface === selectedSurface && (twin.optical_flow || sim2realChart) && (
         <div className="grid grid-cols-1 divide-y divide-surface-700 xl:grid-cols-12 xl:divide-x xl:divide-y-0">
           {/* 120 fps OpenCV Optical Flow Property Table */}
-          {twin?.optical_flow && (
+          {twin.optical_flow && (
             <div
               aria-label="OpenCV Optical Flow Telemetry"
               className="flex flex-col bg-surface-900/40 xl:col-span-4"
@@ -804,7 +734,7 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
               <div className="flex items-center justify-between border-b border-surface-700 bg-surface-900/80 px-3 py-1.5 font-mono text-[10px] uppercase">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-300">
                   <Eye className="h-3 w-3 text-zinc-400" />
-                  OpenCV LK {twin.optical_flow.fps} fps
+                  Synthetic video · LK {twin.optical_flow.fps} fps
                 </span>
                 <span
                   className={
@@ -815,7 +745,9 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
                         : 'text-amber-300'
                   }
                 >
-                  {twin.optical_flow.tip_over_detected
+                  {twin.optical_flow.confidence <= 0
+                    ? 'NO TRACK'
+                    : twin.optical_flow.tip_over_detected
                     ? 'TIP-OVER'
                     : twin.optical_flow.slip_detected
                       ? 'SLIP DETECTED'
@@ -825,7 +757,7 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
 
               <div className="divide-y divide-surface-800/80 font-mono text-[11px] tabular-nums">
                 <div className="flex justify-between px-3 py-1.5">
-                  <span className="text-zinc-500">μs_cv / μk_cv</span>
+                  <span className="text-zinc-500">μs / μk estimates</span>
                   <span className="text-zinc-100">
                     {twin.optical_flow.mu_s_cv != null
                       ? twin.optical_flow.mu_s_cv.toFixed(3)
@@ -866,14 +798,14 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
             </div>
           )}
 
-          {/* Measured (120 fps) vs. Calibrated MuJoCo Sim2Real Comparison */}
+          {/* Synthetic reference vs. Calibrated MuJoCo Sim2Real Comparison */}
           {sim2realChart && (
             <div className="flex flex-col bg-[#0d0f13] xl:col-span-8">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-700 bg-surface-900/80 px-3 py-1.5 font-mono text-[10px] tabular-nums">
                 <div className="flex items-center gap-1.5">
                   <Activity className="h-3 w-3 text-emerald-400" />
                   <span className="font-semibold uppercase text-zinc-300">
-                    Sim2Real Calibration · MuJoCo v{sim2realChart.data.mujoco_version}
+                    Synthetic slide fit · MuJoCo v{sim2realChart.data.mujoco_version}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-3 text-zinc-400">
@@ -884,9 +816,6 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
                     μk_cal <strong className="text-zinc-100">{sim2realChart.data.mu_k_calibrated.toFixed(3)}</strong>
                   </span>
                   <span>θ {sim2realChart.data.test_angle_deg.toFixed(1)}°</span>
-                  {!sim2realChart.data.slipped && (
-                    <span className="text-amber-300">NO SLIP (&gt;40°)</span>
-                  )}
                 </div>
               </div>
 
@@ -895,7 +824,7 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
                   viewBox="0 0 560 132"
                   className="h-32 w-full"
                   role="img"
-                  aria-label="Measured vs MuJoCo Sim2Real slide displacement chart"
+                  aria-label="Synthetic reference vs MuJoCo Sim2Real slide displacement chart"
                 >
                   <line x1="42" y1="20" x2="542" y2="20" stroke="#222630" strokeDasharray="3 3" />
                   <line x1="42" y1="66" x2="542" y2="66" stroke="#222630" strokeDasharray="3 3" />
@@ -960,14 +889,14 @@ export function FrictionLab({ twin, selectedSurface, onSelectSurface }: Friction
                   <div className="flex flex-wrap items-center gap-4">
                     <span className="inline-flex items-center gap-1.5 text-zinc-300">
                       <span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-sky-400" />
-                      Measured 120 fps (μk est {sim2realChart.data.mu_k_measured_est.toFixed(3)})
+                      Synthetic reference (μk {sim2realChart.data.mu_k_measured_est.toFixed(3)})
                     </span>
                     <span className="inline-flex items-center gap-1.5 text-zinc-300">
                       <span className="inline-block h-0.5 w-4 bg-emerald-400" />
                       MuJoCo Calibrated (μk {sim2realChart.data.mu_k_calibrated.toFixed(3)})
                     </span>
                   </div>
-                  <span>Rapier CoM: off-center inertia active</span>
+                  <span>Box model · approximate inertia</span>
                 </div>
               </div>
             </div>

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { DigitalTwinResult, LayerVisibility } from '../types/twin';
@@ -54,6 +54,7 @@ const COACD_HULL_PALETTE = [
 ];
 
 export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
+  const [webglFailed, setWebglFailed] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const groupsRef = useRef<{
@@ -79,7 +80,14 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.005, 5);
     camera.position.set(0.15, 0.13, 0.17);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      setWebglFailed(false);
+    } catch {
+      setWebglFailed(true);
+      return;
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -109,7 +117,7 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
     scene.add(rimLight);
 
     // Turntable plate & engineering grid
-    const plateGeo = new THREE.CylinderGeometry(0.105, 0.108, 0.004, 64);
+    const plateGeo = new THREE.CylinderGeometry(0.081, 0.081, 0.004, 64);
     const plateMat = new THREE.MeshStandardMaterial({
       color: '#16191f',
       roughness: 0.72,
@@ -119,7 +127,7 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
     plate.position.set(0, -0.0022, 0);
     scene.add(plate);
 
-    const plateRingGeo = new THREE.RingGeometry(0.102, 0.105, 64);
+    const plateRingGeo = new THREE.RingGeometry(0.074, 0.075, 64);
     const plateRingMat = new THREE.MeshBasicMaterial({
       color: '#52525b',
       side: THREE.DoubleSide,
@@ -311,13 +319,15 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
     groups.com.add(targetRing);
 
     // Flipped CoM cross-validation marker (subtle white wireframe)
-    const [fx, fy, fz] = backendToThree(twin.physics_com.com_flipped_m);
-    const flippedMarker = new THREE.Mesh(
-      new THREE.SphereGeometry(0.0032, 14, 14),
-      new THREE.MeshBasicMaterial({ color: '#fde68a', wireframe: true })
-    );
-    flippedMarker.position.set(fx, fy, fz);
-    groups.com.add(flippedMarker);
+    if (twin.physics_com.com_flipped_m) {
+      const [fx, fy, fz] = backendToThree(twin.physics_com.com_flipped_m);
+      const flippedMarker = new THREE.Mesh(
+        new THREE.SphereGeometry(0.0032, 14, 14),
+        new THREE.MeshBasicMaterial({ color: '#fde68a', wireframe: true })
+      );
+      flippedMarker.position.set(fx, fy, fz);
+      groups.com.add(flippedMarker);
+    }
 
     // 3. MAGNETIC X-RAY LAYER (Cylindrical Heatmap + Localized Dipole)
     const samples = twin.magnetic_xray.samples;
@@ -350,50 +360,50 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
     }
 
     // Localized dipole core + moment vector arrow
-    const [dx, dy, dz] = backendToThree(twin.magnetic_xray.dipole.position_m);
-    const dipoleCore = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.006, 0),
-      new THREE.MeshStandardMaterial({
-        color: '#f43f5e',
-        emissive: '#e11d48',
-        emissiveIntensity: 0.9,
-        roughness: 0.2,
-      })
-    );
-    dipoleCore.position.set(dx, dy, dz);
-    groups.magnetic.add(dipoleCore);
-
-    const dipoleHalo = new THREE.Mesh(
-      new THREE.SphereGeometry(0.011, 20, 20),
-      new THREE.MeshBasicMaterial({
-        color: '#fb7185',
-        transparent: true,
-        opacity: 0.22,
-        depthWrite: false,
-      })
-    );
-    dipoleHalo.position.set(dx, dy, dz);
-    groups.magnetic.add(dipoleHalo);
-
-    const [mx, my, mz] = backendNormalToThree(twin.magnetic_xray.dipole.moment_Am2);
-    const momentDir = new THREE.Vector3(mx, my, mz);
-    if (momentDir.lengthSq() > 1e-12) {
-      momentDir.normalize();
-      const arrow = new THREE.ArrowHelper(
-        momentDir,
-        new THREE.Vector3(dx, dy, dz),
-        0.028,
-        0xf43f5e,
-        0.008,
-        0.005
+    if (twin.magnetic_xray.dipole) {
+      const [dx, dy, dz] = backendToThree(twin.magnetic_xray.dipole.position_m);
+      const dipoleCore = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.006, 0),
+        new THREE.MeshStandardMaterial({
+          color: '#f43f5e',
+          emissive: '#e11d48',
+          emissiveIntensity: 0.9,
+          roughness: 0.2,
+        })
       );
-      groups.magnetic.add(arrow);
+      dipoleCore.position.set(dx, dy, dz);
+      groups.magnetic.add(dipoleCore);
+
+      const dipoleHalo = new THREE.Mesh(
+        new THREE.SphereGeometry(0.011, 20, 20),
+        new THREE.MeshBasicMaterial({
+          color: '#fb7185',
+          transparent: true,
+          opacity: 0.22,
+          depthWrite: false,
+        })
+      );
+      dipoleHalo.position.set(dx, dy, dz);
+      groups.magnetic.add(dipoleHalo);
+
+      const [mx, my, mz] = backendNormalToThree(twin.magnetic_xray.dipole.moment_Am2);
+      const momentDir = new THREE.Vector3(mx, my, mz);
+      if (momentDir.lengthSq() > 1e-12) {
+        momentDir.normalize();
+        const arrow = new THREE.ArrowHelper(
+          momentDir,
+          new THREE.Vector3(dx, dy, dz),
+          0.028,
+          0xf43f5e,
+          0.008,
+          0.005
+        );
+        groups.magnetic.add(arrow);
+      }
     }
 
     // 4. ROBOT GRASP LAYER (Force-Closure Contacts, Pads, Friction Cones)
-    const grasp =
-      twin.grasp_synthesis.best_grasp ??
-      (twin.grasp_synthesis.candidates.length > 0 ? twin.grasp_synthesis.candidates[0] : null);
+    const grasp = twin.grasp_synthesis.best_grasp;
 
     if (grasp) {
       const p1 = new THREE.Vector3(...backendToThree(grasp.p1_m));
@@ -548,6 +558,12 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
       {/* 3D Canvas Mount */}
       <div ref={containerRef} className="h-full w-full" />
 
+      {webglFailed && (
+        <div role="alert" className="absolute inset-0 grid place-items-center text-xs text-amber-300">
+          WebGL unavailable. Scan data is still available in the inspector.
+        </div>
+      )}
+
       {/* Minimal Top-Left Viewport Overlay (No Card Chrome) */}
       <div className="pointer-events-none absolute left-3 top-2.5 flex flex-col gap-0.5">
         <div className="text-xs font-medium tracking-tight text-zinc-200">
@@ -569,7 +585,7 @@ export function TwinViewport({ twin, layers, isLoading }: TwinViewportProps) {
               CoM [{twin.physics_com.com_m.map((v) => (v * 1000).toFixed(1)).join(', ')}] mm
             </span>
           )}
-          {layers.magnetic && (
+          {layers.magnetic && twin.magnetic_xray.dipole && (
             <span className="inline-flex items-center gap-1.5">
               <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
               Dipole [{twin.magnetic_xray.dipole.position_m.map((v) => (v * 1000).toFixed(1)).join(', ')}] mm · R²{' '}

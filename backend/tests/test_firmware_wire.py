@@ -1,0 +1,150 @@
+"""Cross-language contract test, using the firmware dispatcher instead of a Python echo."""
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend import main as api
+
+from backend.hardware.serial_bridge import SerialHardwareBridge, SerialTransport
+
+
+class FirmwareProcess(SerialTransport):
+    def __init__(self, binary):
+        self.process = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    @property
+    def is_open(self):
+        return self.process.poll() is None
+
+    def close(self):
+        self.process.stdin.close()
+        assert self.process.wait(timeout=5) == 0
+        self.process.stdout.close()
+
+    def write_line(self, line):
+        self.process.stdin.write(line + "\n")
+        self.process.stdin.flush()
+
+    def read_line(self, timeout_s):
+        import select
+
+        assert select.select([self.process.stdout], [], [], min(timeout_s, 3))[0], "Firmware timed out"
+        line = self.process.stdout.readline()
+        assert line.endswith("\n")
+        return line.rstrip("\n")
+
+
+@pytest.fixture(scope="module")
+def firmware_binary(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp("firmware")
+    compiler = shutil.which("clang++") or shutil.which("g++")
+    if not compiler:
+        pytest.skip("No native C++20 compiler for firmware wire test")
+    src = Path(__file__).resolve().parents[2] / "firmware"
+    main = tmp_path / "wire.cpp"
+    binary = tmp_path / "wire"
+    main.write_text("""
+#include <cmath>
+#include <iostream>
+#include "firmware_controller.h"
+int main() {
+    twinforge::firmware::FirmwareController device;
+    device.init();
+    std::string line;
+    bool follow = false, loaded = false;
+    while (std::getline(std::cin, line)) {
+        // Test harness only. No firmware response or decoded payload is replaced.
+        if (line == "@empty") { follow = true; loaded = false; continue; }
+        if (line == "@load") { follow = true; loaded = true; continue; }
+        if (follow) {
+            twinforge::contract::RpcRequest request{};
+            if (!twinforge::firmware::parse_request_ndjson(line, request)) return 2;
+            float angle = device.motion().tilt_deg();
+            if (request.cmd == twinforge::contract::CommandType::MOVE_TILT) {
+                constexpr float scale = 200.0f * 16 * 3 / 360;
+                angle = std::round(request.target_deg * scale) / scale;
+            }
+            const float a = angle * 0.017453293f;
+            const float c = std::cos(a), s = std::sin(a);
+            device.sensors().set_simulated_accel_mps2({9.80665f * s, 0, 9.80665f * c});
+            // 300 g centered at 42 mm above the load plane. Resolve moments
+            // independently on supports at x=+75 and x=-37.5 mm.
+            const int front = loaded ? std::lround(420 * (100*c + 112*s)) : 0;
+            const int rear = loaded ? std::lround(420 * (100*c - 56*s)) : 0;
+            device.sensors().set_simulated_hx711_raw({front, rear, rear});
+        }
+        std::cout << twinforge::firmware::handle_ndjson_line(device, line) << std::flush;
+    }
+}
+""")
+    subprocess.run([compiler, "-std=c++20", "-DTWINFORGE_HOST_TEST", "-I", src / "include",
+                    *sorted((src / "src").glob("*.cpp")), main, "-o", binary], check=True, timeout=60)
+    return binary
+
+
+def test_native_firmware_over_ndjson(firmware_binary):
+    bridge = SerialHardwareBridge(FirmwareProcess(firmware_binary))
+    try:
+        assert bridge.move_tilt(12).status == "NOT_HOMED"
+        assert bridge.home().ok
+        assert bridge.tare().ok
+        assert bridge.set_led(100, True).ok
+        assert bridge.move_tilt(12).status == "OUT_OF_RANGE"
+        assert bridge.move_z(120.01).status == "OUT_OF_RANGE"
+        assert bridge.move_z(106.9, 20).ok
+        assert bridge.move_tilt(32).ok
+        assert bridge.read_sensors().sensors.tilt_deg == pytest.approx(32, abs=0.02)
+        assert bridge.move_z(12).status == "OUT_OF_RANGE"
+        assert bridge.move_tilt(0).ok
+        assert bridge.move_z(0).ok
+        for deg in range(5, 361, 5):
+            moved = bridge.move_rotate(deg)
+            assert moved.ok and abs(moved.sensors.rotation_deg - deg) <= 0.057
+        assert bridge.read_sensors().sensors.rotation_deg == 360
+        assert bridge.stop().status == "EMERGENCY_STOP"
+        assert bridge.move_rotate(0).status == "NOT_HOMED"
+        assert bridge.home().ok
+    finally:
+        bridge.close()
+
+
+@pytest.fixture
+def native_rig(firmware_binary):
+    process = FirmwareProcess(firmware_binary)
+    api.hardware_manager.mode = "serial"
+    api.hardware_manager.bridge = SerialHardwareBridge(process)
+    try:
+        yield process
+    finally:
+        process.close()
+
+
+def test_native_frozen_imu_blocks_calibration(native_rig):
+    # Default test IMU stays horizontal even when the motor turns.
+    reply = TestClient(api.app).post("/api/hardware/calibrate")
+    assert reply.status_code == 503 and "accelerometer" in reply.text
+    assert not api.hardware_manager.calibrated
+
+
+def test_api_with_native_firmware_and_independent_loads(native_rig):
+    client = TestClient(api.app)
+    native_rig.write_line("@empty")
+    calibration = client.post("/api/hardware/calibrate")
+    assert calibration.status_code == 200, calibration.text
+    assert calibration.json()["tilt_points"] == 5
+    assert calibration.json()["magnetic_points"] == 72
+    native_rig.write_line("@load")
+    result = client.post("/api/scan/run", json={"expected_mode": "serial"})
+    assert result.status_code == 200, result.text
+    twin = result.json()
+    assert twin["source"] == "loopback"
+    assert twin["physics_com"]["mass_kg"] == pytest.approx(0.300, abs=0.00001)
+    assert twin["physics_com"]["com_m"] == pytest.approx([0, 0, 0.030], abs=0.00001)
+    assert not twin["physics_com"]["passed_validation"]
+    assert twin["magnetic_xray"]["dipole"] is None
+    native_rig.write_line("@empty")
+    assert client.post("/api/scan/run", json={"expected_mode": "serial"}).status_code == 503
+    assert client.get("/api/twin/latest").status_code == 404

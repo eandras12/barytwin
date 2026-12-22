@@ -7,8 +7,9 @@ Tesla internally / microtesla in API, A*m^2 for magnetic dipole moment).
 from __future__ import annotations
 
 from typing import Literal, Optional
+from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 ProfileId = Literal["trick_cube", "gaming_mouse", "l_bracket"]
 SurfaceType = Literal["acrylic", "silicone", "fabric"]
@@ -22,9 +23,11 @@ class HealthResponse(BaseModel):
 
 
 class ScanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_mode: HardwareMode = "mock"
     profile_id: ProfileId = "trick_cube"
     surface: SurfaceType = "acrylic"
-    seed: int = Field(default=42, ge=0, le=2**31 - 1)
+    seed: int = Field(strict=True, default=42, ge=0, le=2**31 - 1)
 
 
 class ProfileInfo(BaseModel):
@@ -59,8 +62,8 @@ class ActiveFriction(BaseModel):
 class PhysicsComResult(BaseModel):
     mass_kg: float
     com_m: list[float]
-    com_flipped_m: list[float]
-    cross_validation_error_mm: float
+    com_flipped_m: list[float] | None
+    cross_validation_error_mm: float | None
     passed_validation: bool
     tilt_regression_r2: float
     surface_friction: dict[SurfaceType, FrictionPair]
@@ -86,7 +89,7 @@ class DipoleEstimate(BaseModel):
 class MagneticXrayResult(BaseModel):
     sensor_radius_m: float
     samples: list[MagneticSample]
-    dipole: DipoleEstimate
+    dipole: DipoleEstimate | None
     max_anomaly_uT: float
 
 
@@ -190,6 +193,7 @@ class HardwareCalibrationResponse(BaseModel):
 
 
 class HardwareModeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     mode: HardwareMode
     port: Optional[str] = None
 
@@ -203,6 +207,11 @@ class HardwareModeResponse(BaseModel):
 
 
 class DigitalTwinResult(BaseModel):
+    scan_id: str = Field(default_factory=lambda: uuid4().hex)
+    source: Literal["mock", "loopback", "serial"]
+    geometry_source: Literal["synthetic"] = "synthetic"
+    friction_source: Literal["synthetic"] = "synthetic"
+    camera_source: Literal["synthetic"] = "synthetic"
     profile_id: ProfileId
     name: str
     surface: SurfaceType

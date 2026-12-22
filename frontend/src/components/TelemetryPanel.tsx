@@ -6,23 +6,21 @@ import {
   Loader2,
   RefreshCw,
 } from 'lucide-react';
+import { flipStatus, readExportBlob, sensorSample } from '../utils/acquisition';
 import type {
   DigitalTwinResult,
   ExportFormat,
   HardwareMode,
   HardwareStatusResponse,
-  ProfileInfo,
   SurfaceType,
   TelemetryFrame,
 } from '../types/twin';
 
 interface TelemetryPanelProps {
-  profiles: ProfileInfo[];
+  isLoading: boolean;
   selectedProfile: string;
   selectedSurface: SurfaceType;
-  onSelectProfile: (profileId: string) => void;
   onSelectSurface: (surface: SurfaceType) => void;
-  onRunScan: () => void;
   isScanning: boolean;
   telemetry: TelemetryFrame | null;
   twin: DigitalTwinResult | null;
@@ -67,6 +65,7 @@ function PropRow({
 }
 
 export function TelemetryPanel({
+  isLoading,
   selectedProfile,
   selectedSurface,
   onSelectSurface,
@@ -90,10 +89,10 @@ export function TelemetryPanel({
   const [serialPanelOpen, setSerialPanelOpen] = useState<boolean>(false);
 
   const availablePorts = hardwareStatus?.available_ports ?? [];
-  const activeHardwareMode: HardwareMode = hardwareStatus?.mode ?? 'mock';
+  const activeHardwareMode = hardwareStatus?.mode;
 
   useEffect(() => {
-    if (hardwareStatus?.active_port) {
+    if (hardwareStatus?.active_port && hardwareStatus.connected) {
       setSelectedPort(hardwareStatus.active_port);
     } else if (
       availablePorts.length > 0 &&
@@ -103,9 +102,11 @@ export function TelemetryPanel({
     } else if (availablePorts.length === 0 && !hardwareStatus?.active_port && selectedPort) {
       setSelectedPort('');
     }
-  }, [hardwareStatus?.active_port, availablePorts, selectedPort]);
+  }, [hardwareStatus?.active_port, hardwareStatus?.connected, availablePorts, selectedPort]);
 
-  const hwLocked = isScanning || isSwitchingHardware || isCalibratingHardware;
+  const hwLocked = isScanning || isSwitchingHardware || isCalibratingHardware || isLoading;
+  const exportLocked = hwLocked || !twin?.scan_id || twin.surface !== selectedSurface ||
+    twin.profile_id !== selectedProfile || exportingFmt !== null;
 
   const handleSelectMock = () => {
     setSerialPanelOpen(false);
@@ -114,22 +115,26 @@ export function TelemetryPanel({
 
   const handleSelectSerial = () => {
     setSerialPanelOpen(true);
-    const portToUse = selectedPort || availablePorts[0]?.device || null;
-    onSwitchHardwareMode('serial', portToUse);
   };
 
   const handleExport = async (fmt: ExportFormat) => {
+    if (exportLocked || !twin) return;
     setExportingFmt(fmt);
+    setExportedFmt(null);
     setExportError(null);
     try {
       const res = await fetch(getExportUrl(fmt));
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status} exporting .${fmt}`);
+        throw new Error(res.status === 409 || res.status === 404
+          ? 'Scan is no longer available. Run another scan before exporting.'
+          : `HTTP ${res.status} exporting ${fmt}`);
       }
-      const blob = await res.blob();
+      const blob = await readExportBlob(res, twin);
       const cd = res.headers.get('content-disposition');
       const match = cd?.match(/filename="?([^"]+)"?/i);
-      const filename = match?.[1] ?? `${twin?.profile_id ?? selectedProfile}.${fmt}`;
+      const fallbackName = fmt.startsWith('hull/')
+        ? `${twin.profile_id}_${fmt.replace('/', '_')}` : `${twin.profile_id}.${fmt}`;
+      const filename = match?.[1] ?? fallbackName;
 
       const objectUrl = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -156,22 +161,18 @@ export function TelemetryPanel({
     : twin
       ? 100
       : 0;
-  const phaseLabel = telemetry?.phase ?? (twin ? 'complete' : 'idle');
-  const loadCells = telemetry?.load_cells_g ?? (
-    twin
-      ? [
-          (twin.physics_com.mass_kg * 1000) / 3,
-          (twin.physics_com.mass_kg * 1000) / 3,
-          (twin.physics_com.mass_kg * 1000) / 3,
-        ]
-      : [0, 0, 0]
-  );
-  const totalLoadG = loadCells[0] + loadCells[1] + loadCells[2];
-  const magVec = telemetry?.mag_uT ?? [0, 0, 0];
-  const magNorm = Math.hypot(magVec[0], magVec[1], magVec[2]);
-  const activeFriction = twin
-    ? twin.physics_com.surface_friction[selectedSurface] ?? twin.physics_com.active_friction
-    : null;
+  const phaseLabel = telemetry?.phase ?? (isScanning ? 'scanning' : twin ? 'complete' : 'idle');
+  const sample = sensorSample(telemetry);
+  const flip = twin ? flipStatus(twin.physics_com) : null;
+  const flipColor = flip === 'Pass'
+    ? 'text-emerald-400' : flip === 'Fail' ? 'text-rose-300' : 'text-amber-300';
+  const dipole = twin?.magnetic_xray.dipole;
+  const activeFriction = twin?.physics_com.active_friction;
+
+  useEffect(() => {
+    setExportedFmt(null);
+    setExportError(null);
+  }, [twin?.scan_id]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface-900">
@@ -210,11 +211,10 @@ export function TelemetryPanel({
                     : 'text-zinc-500'
               }
             >
-              {activeHardwareMode === 'serial' && hardwareStatus?.connected
-                ? 'CONNECTED'
-                : hardwareFallbackUsed
-                  ? 'FALLBACK'
-                  : 'SIMULATED'}
+              {!hardwareStatus ? 'UNKNOWN'
+                : activeHardwareMode === 'serial'
+                  ? hardwareStatus.connected ? 'CONNECTED' : 'DISCONNECTED'
+                  : hardwareFallbackUsed ? 'FALLBACK' : 'SIMULATED'}
             </span>
           </div>
 
@@ -256,7 +256,7 @@ export function TelemetryPanel({
                 <button
                   key={s.id}
                   type="button"
-                  disabled={isScanning || isCalibratingHardware}
+                  disabled={hwLocked}
                   onClick={() => onSelectSurface(s.id)}
                   className={`py-1 font-mono text-[10px] uppercase ${
                     idx > 0 ? 'border-l border-surface-700' : ''
@@ -276,17 +276,13 @@ export function TelemetryPanel({
                 <select
                   aria-label="ESP32 Serial Port"
                   value={selectedPort}
-                  onChange={(e) => {
-                    const nextPort = e.target.value;
-                    setSelectedPort(nextPort);
-                    if (nextPort) {
-                      onSwitchHardwareMode('serial', nextPort);
-                    }
-                  }}
-                  disabled={hwLocked}
+                  onChange={(e) => setSelectedPort(e.target.value)}
+                  disabled={hwLocked || hardwareStatus?.connected}
                   className="h-7 min-w-0 flex-1 border border-surface-700 bg-surface-950 px-2 font-mono text-[10px] text-zinc-200 outline-none focus:border-zinc-500 disabled:opacity-50"
                 >
-                  {availablePorts.length === 0 ? (
+                  {hardwareStatus?.connected && hardwareStatus.active_port ? (
+                    <option value={hardwareStatus.active_port}>{hardwareStatus.active_port}</option>
+                  ) : availablePorts.length === 0 ? (
                     <option value="">No USB-CDC port detected</option>
                   ) : (
                     availablePorts.map((p) => (
@@ -296,7 +292,7 @@ export function TelemetryPanel({
                     ))
                   )}
                 </select>
-                {selectedPort && (
+                {selectedPort && !hardwareStatus?.connected && (
                   <button
                     type="button"
                     onClick={() => onSwitchHardwareMode('serial', selectedPort)}
@@ -326,7 +322,7 @@ export function TelemetryPanel({
                 type="button"
                 data-hw-calibrate="true"
                 onClick={onCalibrateEmptyTable}
-                disabled={isScanning || isSwitchingHardware || isCalibratingHardware}
+                disabled={hwLocked}
                 className={`flex w-full items-center justify-between border px-2 py-1.5 font-mono text-[10px] uppercase tracking-wide transition-colors disabled:opacity-50 ${
                   hardwareStatus.calibrated
                     ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/15'
@@ -348,6 +344,12 @@ export function TelemetryPanel({
               </button>
             )}
 
+            {activeHardwareMode === 'serial' && hardwareStatus?.connected && (
+              <p className="font-mono text-[10px] text-amber-300">
+                Zero the empty table first. Calibration moves the motors.
+                Secure the object before the 32° scan. USB STOP cannot interrupt a running motion.
+              </p>
+            )}
             {hardwareMessage && (
               <div
                 className={`flex items-start gap-1.5 border-l-2 pl-2 font-mono text-[10px] leading-snug ${
@@ -370,54 +372,45 @@ export function TelemetryPanel({
         {/* Section 2: Live Sensors Property Table */}
         <section>
           <div className="bg-surface-950/60 px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-            Live Sensors
+            {activeHardwareMode === 'mock' ? 'Simulated telemetry' : 'Scan telemetry'}
           </div>
-          <div className="divide-y divide-surface-800/80">
-            <PropRow label="Load Sum (3×HX711)" value={`${totalLoadG.toFixed(1)} g`} />
-            <PropRow
-              label="LC1 / LC2 / LC3"
-              value={`${loadCells[0].toFixed(1)} / ${loadCells[1].toFixed(1)} / ${loadCells[2].toFixed(1)} g`}
-              valueClass="text-zinc-300"
-            />
-            <PropRow
-              label="Tilt θ · Rot φ"
-              value={`${(telemetry?.tilt_deg ?? 0).toFixed(1)}° · ${(telemetry?.rotation_deg ?? 0).toFixed(0)}°`}
-            />
-            <PropRow
-              label="Z-Rail Height"
-              value={`${(telemetry?.z_mm ?? 0).toFixed(1)} mm`}
-            />
-            <PropRow
-              label="MMC5983MA |ΔB|"
-              value={`${magNorm.toFixed(1)} µT`}
-              valueClass="text-rose-300"
-            />
-            <PropRow
-              label="Field [Bx, By, Bz]"
-              value={`${magVec[0].toFixed(1)}, ${magVec[1].toFixed(1)}, ${magVec[2].toFixed(1)}`}
-              valueClass="text-zinc-400"
-            />
-          </div>
+          {sample ? (
+            <div className="divide-y divide-surface-800/80">
+              <PropRow label="Load sum" value={`${sample.load_cells_g.reduce((a, b) => a + b).toFixed(1)} g`} />
+              <PropRow
+                label="LC1 / LC2 / LC3"
+                value={`${sample.load_cells_g.map((value) => value.toFixed(1)).join(' / ')} g`}
+                valueClass="text-zinc-300"
+              />
+              <PropRow
+                label="Tilt θ · Rot φ"
+                value={`${sample.tilt_deg.toFixed(1)}° · ${sample.rotation_deg.toFixed(1)}°`}
+              />
+              <PropRow
+                label={sample.phase === 'magnetic_xray' ? 'Sensor height' : 'Z-rail position'}
+                value={`${sample.z_mm.toFixed(1)} mm`}
+              />
+              <PropRow
+                label={sample.phase === 'magnetic_xray' ? 'Body |ΔB|' : 'Lab |B|'}
+                value={`${Math.hypot(...sample.mag_uT).toFixed(1)} µT`}
+                valueClass="text-rose-300"
+              />
+              <PropRow
+                label="Field [X, Y, Z]"
+                value={`${sample.mag_uT.map((value) => value.toFixed(1)).join(', ')} µT`}
+                valueClass="text-zinc-400"
+              />
+            </div>
+          ) : (
+            <div className="px-3 py-2 font-mono text-[11px] text-zinc-400">No live sample</div>
+          )}
         </section>
 
         {/* Section 3: Metrology & Physics Properties */}
         <section>
           <div className="flex items-center justify-between bg-surface-950/60 px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
             <span>Metrology Properties</span>
-            {twin && (
-              <span
-                className={`inline-flex items-center gap-1 ${
-                  twin.physics_com.passed_validation ? 'text-emerald-400' : 'text-rose-400'
-                }`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    twin.physics_com.passed_validation ? 'bg-emerald-400' : 'bg-rose-400'
-                  }`}
-                />
-                {twin.physics_com.passed_validation ? 'PASS' : 'FAIL'}
-              </span>
-            )}
+            {flip && <span className={flipColor}>CoM flip · {flip}</span>}
           </div>
 
           {twin ? (
@@ -430,10 +423,9 @@ export function TelemetryPanel({
               />
               <PropRow
                 label="CoM Cross-Val"
-                value={`${twin.physics_com.cross_validation_error_mm.toFixed(2)} mm`}
-                valueClass={
-                  twin.physics_com.passed_validation ? 'text-emerald-400' : 'text-rose-300'
-                }
+                value={twin.physics_com.cross_validation_error_mm == null
+                  ? 'No flip sample' : `${twin.physics_com.cross_validation_error_mm.toFixed(2)} mm`}
+                valueClass={flipColor}
               />
               <PropRow
                 label="Tilt Fit R²"
@@ -441,29 +433,29 @@ export function TelemetryPanel({
               />
               <PropRow
                 label="Dipole Pos"
-                value={`[${twin.magnetic_xray.dipole.position_m.map((v) => (v * 1000).toFixed(1)).join(', ')}] mm`}
+                value={dipole ? `[${dipole.position_m.map((v) => (v * 1000).toFixed(1)).join(', ')}] mm` : 'No reliable fit'}
                 valueClass="text-rose-300"
               />
               <PropRow
                 label="Dipole Err / R²"
-                value={`${
-                  twin.magnetic_xray.dipole.position_error_mm != null
-                    ? `${twin.magnetic_xray.dipole.position_error_mm.toFixed(2)} mm`
+                value={dipole ? `${
+                  dipole.position_error_mm != null
+                    ? `${dipole.position_error_mm.toFixed(2)} mm`
                     : 'N/A'
-                } · ${twin.magnetic_xray.dipole.r2.toFixed(3)}`}
+                } · ${dipole.r2.toFixed(3)}` : '—'}
                 valueClass="text-zinc-300"
               />
               {activeFriction && (
                 <PropRow
-                  label={`Friction (${selectedSurface})`}
+                  label={`Model μ (${activeFriction.surface})`}
                   value={`μs ${activeFriction.mu_s.toFixed(2)} / μk ${activeFriction.mu_k.toFixed(2)}`}
                 />
               )}
               <PropRow
-                label="Grasp Force-Closure"
+                label="Soft-finger grasp"
                 value={
                   twin.grasp_synthesis.best_grasp?.force_closure
-                    ? `VALID · ${(twin.grasp_synthesis.best_grasp.width_m * 1000).toFixed(1)} mm`
+                    ? `Candidate · ${(twin.grasp_synthesis.best_grasp.width_m * 1000).toFixed(1)} mm`
                     : 'NONE'
                 }
                 valueClass={
@@ -481,15 +473,10 @@ export function TelemetryPanel({
               )}
               {twin.sim2real && (
                 <PropRow
-                  label={`Sim2Real (${twin.sim2real.surface})`}
-                  value={`${twin.sim2real.rmse_mm.toFixed(2)} mm RMSE`}
-                  valueClass="text-emerald-400"
+                  label={`Synthetic slide (${twin.sim2real.surface})`}
+                  value={twin.sim2real.slipped ? `${twin.sim2real.rmse_mm.toFixed(2)} mm RMSE` : 'No fit · no slip'}
+                  valueClass={twin.sim2real.slipped ? 'text-zinc-200' : 'text-amber-300'}
                 />
-              )}
-              {twin.surface !== selectedSurface && (
-                <div className="border-l-2 border-amber-400 bg-amber-500/5 px-3 py-1.5 font-mono text-[10px] text-amber-200">
-                  Surface changed to {selectedSurface.toUpperCase()} — run scan to recalibrate Sim2Real & MJCF.
-                </div>
               )}
             </div>
           ) : (
@@ -514,7 +501,7 @@ export function TelemetryPanel({
               <button
                 key={fmt}
                 type="button"
-                disabled={!twin || isScanning || isCalibratingHardware || exportingFmt !== null}
+                disabled={exportLocked}
                 onClick={() => void handleExport(fmt)}
                 data-export={fmt}
                 className={`flex flex-col items-center justify-center py-1.5 text-center transition-colors hover:bg-surface-800 disabled:cursor-not-allowed disabled:opacity-40 ${
@@ -536,8 +523,24 @@ export function TelemetryPanel({
             );
           })}
         </div>
+        {twin?.coacd_collision && (
+          <div className="mt-1 flex flex-wrap gap-2 font-mono text-[10px] text-zinc-400">
+            URDF also needs GLB and
+            {twin.coacd_collision.hulls.map(({ index }) => (
+              <button
+                type="button"
+                key={index}
+                disabled={exportLocked}
+                onClick={() => void handleExport(`hull/${index}.stl`)}
+                className="text-sky-300 underline disabled:opacity-40"
+              >
+                Hull {index} STL
+              </button>
+            ))}
+          </div>
+        )}
         {exportError && (
-          <div className="mt-1.5 border-l-2 border-rose-400 pl-2 font-mono text-[10px] text-rose-300">
+          <div role="alert" className="mt-1.5 border-l-2 border-rose-400 pl-2 font-mono text-[10px] text-rose-300">
             {exportError}
           </div>
         )}

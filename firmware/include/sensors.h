@@ -126,6 +126,9 @@ public:
 
     [[nodiscard]] bool is_tared() const noexcept { return is_tared_; }
     [[nodiscard]] bool hx711_ok() const noexcept { return last_hx711_ok_; }
+    [[nodiscard]] bool sample_ok() const noexcept {
+        return last_hx711_ok_ && last_imu_ok_ && last_mag_ok_;
+    }
     [[nodiscard]] uint8_t led_brightness() const noexcept { return led_brightness_; }
     [[nodiscard]] bool led_cross_pol() const noexcept { return led_cross_pol_; }
     [[nodiscard]] uint8_t lsm6dso_i2c_addr() const noexcept { return lsm6dso_addr_; }
@@ -143,13 +146,18 @@ private:
         kDefaultHx711CountsPerGram,
     };
     bool is_tared_ = false;
-    bool last_hx711_ok_ = true;
+    bool last_hx711_ok_ = false;
+    bool last_imu_ok_ = false;
+    bool last_mag_ok_ = false;
+#ifdef ARDUINO
+    bool imu_configured_ = false;
+#endif
     uint8_t led_brightness_ = 0;
     bool led_cross_pol_ = true;
     uint8_t lsm6dso_addr_ = kLsm6dsoI2cAddrSparkFun;
     ImuChipType imu_chip_ = ImuChipType::LSM6DSO;
 
-    // Host simulation backing state (also safe defaults before first I2C read)
+    // Host simulation backing state, never used for hardware readings
     std::array<int32_t, contract::kLoadCellCount> sim_hx711_raw_ = {0, 0, 0};
     std::array<float, 3> sim_accel_mps2_ = {0.0f, 0.0f, contract::kGravityMps2};
     std::array<int32_t, 3> sim_mag_set_counts_ = {131072, 131072, 131072};

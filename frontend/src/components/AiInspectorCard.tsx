@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  CheckCircle2,
+  Info,
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
@@ -22,7 +22,10 @@ function getRiskIndicator(level: string): { label: string; dotClass: string; tex
   if (normalized === 'medium') {
     return { label: 'MEDIUM RISK', dotClass: 'bg-amber-400', textClass: 'text-amber-300' };
   }
-  return { label: 'LOW RISK', dotClass: 'bg-emerald-400', textClass: 'text-emerald-300' };
+  if (normalized === 'low') {
+    return { label: 'LOW RISK', dotClass: 'bg-emerald-400', textClass: 'text-emerald-300' };
+  }
+  return { label: 'UNKNOWN', dotClass: 'bg-zinc-400', textClass: 'text-zinc-300' };
 }
 
 export function AiInspectorCard({ analysis, twin }: AiInspectorCardProps) {
@@ -61,7 +64,7 @@ export function AiInspectorCard({ analysis, twin }: AiInspectorCardProps) {
 
         <div className="flex items-center gap-3 font-mono text-[10px] text-zinc-400">
           <span className="uppercase text-zinc-300">
-            {isVisionApi ? 'VISION API' : 'PHYSICS RULES'}
+            {isVisionApi ? 'GEMINI API' : 'PHYSICS RULES'}
           </span>
           {analysis.model && (
             <>
@@ -75,7 +78,7 @@ export function AiInspectorCard({ analysis, twin }: AiInspectorCardProps) {
       {/* Classification & Summary */}
       <div className="space-y-1.5 px-4 py-3.5">
         <div className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-          Object Classification
+          Profile classification
         </div>
         <h3 className="break-words text-sm font-semibold text-zinc-100">
           {analysis.object_category}
@@ -90,27 +93,27 @@ export function AiInspectorCard({ analysis, twin }: AiInspectorCardProps) {
         className={`flex items-start gap-2.5 border-l-2 px-4 py-3 text-xs ${
           analysis.hidden_metal_alert
             ? 'border-rose-400 bg-rose-500/[0.04]'
-            : 'border-emerald-400 bg-emerald-500/[0.03]'
+            : 'border-zinc-500 bg-zinc-500/[0.03]'
         }`}
       >
         {analysis.hidden_metal_alert ? (
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
         ) : (
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
         )}
         <div className="min-w-0 space-y-0.5">
           <div
             className={`font-mono text-[11px] font-semibold uppercase tracking-wide ${
-              analysis.hidden_metal_alert ? 'text-rose-300' : 'text-emerald-300'
+              analysis.hidden_metal_alert ? 'text-rose-300' : 'text-zinc-300'
             }`}
           >
             {analysis.hidden_metal_alert
-              ? 'Hidden Ferromagnetic Anomaly Detected'
-              : 'Magnetic X-Ray Clear'}
+              ? 'Magnetic anomaly alert'
+              : 'No magnetic alert'}
           </div>
           <p className="max-w-3xl break-words text-xs leading-relaxed text-zinc-300">
             {analysis.hidden_metal_detail ||
-              'No hidden ferromagnetic dipole anomalies detected.'}
+              'No independent evidence of material composition.'}
           </p>
         </div>
       </div>
@@ -138,7 +141,7 @@ export function AiInspectorCard({ analysis, twin }: AiInspectorCardProps) {
       {twin && twin.grasp_synthesis.candidates.length > 0 && (
         <div>
           <div className="bg-surface-900/70 px-4 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-            Force-Closure Grasp Candidates ({twin.grasp_synthesis.candidates.length})
+            Soft-finger grasp candidates ({twin.grasp_synthesis.candidates.length})
           </div>
           <div className="overflow-x-auto">
             <table className="w-full border-collapse font-mono text-[11px] tabular-nums">
@@ -148,7 +151,7 @@ export function AiInspectorCard({ analysis, twin }: AiInspectorCardProps) {
                   <th className="px-3 py-1.5 font-medium">Width</th>
                   <th className="px-3 py-1.5 font-medium">CoM Moment Arm</th>
                   <th className="px-3 py-1.5 font-medium">Quality</th>
-                  <th className="px-4 py-1.5 text-right font-medium">Force-Closure</th>
+                  <th className="px-4 py-1.5 text-right font-medium">Cone test</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-800/70 text-zinc-300">
@@ -163,7 +166,7 @@ export function AiInspectorCard({ analysis, twin }: AiInspectorCardProps) {
                         c.force_closure ? 'text-emerald-400' : 'text-zinc-500'
                       }`}
                     >
-                      {c.force_closure ? 'VALID' : 'NO'}
+                      {c.force_closure ? 'PASS' : 'NO'}
                     </td>
                   </tr>
                 ))}

@@ -23,7 +23,10 @@ inline constexpr float kMaxTiltDeg = 40.0f;
 inline constexpr float kMinRotateDeg = -360.0f;
 inline constexpr float kMaxRotateDeg = 360.0f;
 inline constexpr float kMinZMm = 0.0f;
-inline constexpr float kMaxZMm = 180.0f;
+// CAD: cap underside 247.5 mm, carriage top at HOME 88 + 26 mm.
+// Reserve 13.5 mm rather than running to the nominal 133.5 mm contact point.
+inline constexpr float kMaxZMm = 120.0f;
+inline constexpr float kMinTiltParkZMm = 100.0f;
 inline constexpr std::size_t kLoadCellCount = 3;
 inline constexpr float kSensorRadiusM = 0.095f;
 inline constexpr float kGravityMps2 = 9.80665f;
@@ -233,7 +236,7 @@ struct RpcRequest {
     uint32_t seq_id = 0;
     CommandType cmd = CommandType::READ_SENSORS;
     float target_deg = 0.0f;       // Used by MOVE_TILT (0..40) and MOVE_ROTATE (-360..360)
-    float target_mm = 0.0f;        // Used by MOVE_Z (0..180)
+    float target_mm = 0.0f;        // Used by MOVE_Z (0..120)
     float speed_deg_per_s = 10.0f; // Optional angular velocity limit
     float speed_mm_per_s = 20.0f;  // Optional Z-rail linear velocity limit
     int16_t led_brightness = 0;    // Used by SET_LED (valid 0..255; outside -> OUT_OF_RANGE)

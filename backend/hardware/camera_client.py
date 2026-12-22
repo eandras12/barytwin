@@ -123,6 +123,10 @@ class SyntheticSlideCameraClient(CameraClient):
             raise ValueError("frame_count must be >= 2.")
         if fps <= 0:
             raise ValueError("fps must be > 0.")
+        if not 0 <= test_angle_deg < 90 or not math.isfinite(mu_k) or mu_k < 0:
+            raise ValueError("Invalid incline angle or friction.")
+        if not math.isfinite(tip_over_deg) or self.width <= 112 or self.height < 88:
+            raise ValueError("Invalid tip angle or frame size.")
 
         rng = np.random.default_rng(self.seed)
         block_w, block_h = 72, 68
@@ -141,7 +145,9 @@ class SyntheticSlideCameraClient(CameraClient):
         theta = math.radians(test_angle_deg)
         accel_m_s2 = 0.0
         if slipped:
-            accel_m_s2 = max(0.0, GRAVITY_M_S2 * (math.sin(theta) - mu_k * math.cos(theta)))
+            accel_m_s2 = GRAVITY_M_S2 * (math.sin(theta) - mu_k * math.cos(theta))
+            if accel_m_s2 <= 0.0:
+                raise ValueError("Slip from rest requires positive downslope acceleration.")
 
         duration_s = (frame_count - 1) / float(fps)
         max_disp_m = 0.5 * accel_m_s2 * (duration_s**2)
@@ -205,7 +211,7 @@ class SyntheticSlideCameraClient(CameraClient):
             fps=fps,
             px_per_m=px_per_m,
             roi=roi,
-            source="synthetic_120fps",
+            source=f"synthetic_{fps}fps",
         )
 
 
@@ -221,6 +227,8 @@ class OpenCvStreamCameraClient(CameraClient):
             raise ValueError("Camera stream URL/path must be a non-empty string.")
         if isinstance(source, int) and source < 0:
             raise ValueError("Camera device index must be >= 0.")
+        if not math.isfinite(px_per_m) or px_per_m <= 0.0:
+            raise ValueError("Camera scale must be finite and positive.")
         self.source = source
         self.px_per_m = px_per_m
         self._cap: cv2.VideoCapture | None = None
@@ -236,16 +244,23 @@ class OpenCvStreamCameraClient(CameraClient):
         tip_over_deg: float = 0.0,
     ) -> CameraFrameBatch:
         del test_angle_deg, mu_k, slipped, tip_over_deg
+        if frame_count < 2 or fps <= 0:
+            raise ValueError("Expected at least two frames and positive fps.")
         cap = cv2.VideoCapture(self.source)
         if not cap.isOpened():
             cap.release()
             raise RuntimeError(
-                f"Unable to open OpenCV camera stream '{self.source}'. "
+                "Unable to open OpenCV camera stream. "
                 "Verify camera permissions, USB connection, or RTSP/HTTP URL."
             )
         self._cap = cap
         frames: List[np.ndarray] = []
         try:
+            # Do not silently interpret a 30 Hz recording as a 120 Hz sequence:
+            # acceleration scales with the square of the assumed frame rate.
+            reported_fps = cap.get(cv2.CAP_PROP_FPS)
+            if not math.isclose(reported_fps, fps, rel_tol=0.005):
+                raise RuntimeError("Camera frame rate is unavailable or differs from the requested fps.")
             for _ in range(frame_count):
                 ok, frame = cap.read()
                 if not ok or frame is None:
@@ -259,10 +274,8 @@ class OpenCvStreamCameraClient(CameraClient):
         finally:
             self.close()
 
-        if len(frames) < 2:
-            raise RuntimeError(
-                f"Camera stream '{self.source}' returned fewer than 2 valid frames."
-            )
+        if len(frames) != frame_count:
+            raise RuntimeError("Camera stream returned an incomplete frame sequence.")
         h, w = frames[0].shape[:2]
         roi = (w // 8, h // 4, w // 3, h // 2)
         return CameraFrameBatch(
@@ -270,7 +283,7 @@ class OpenCvStreamCameraClient(CameraClient):
             fps=fps,
             px_per_m=self.px_per_m,
             roi=roi,
-            source=f"opencv_stream:{self.source}",
+            source="opencv_stream",
         )
 
     def close(self) -> None:

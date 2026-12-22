@@ -11,11 +11,12 @@ import re
 import time
 from typing import Any, AsyncIterator, Dict, List, Literal, Optional, Set
 
-from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 
-from backend.hardware.mock_hardware import list_profiles
+from backend.hardware.mock_hardware import GRAVITY_M_S2, LOAD_CELL_Z_OFFSET_M, list_profiles
 from backend.hardware.serial_bridge import (
     DEFAULT_TIMEOUT_S,
     PySerialTransport,
@@ -32,10 +33,8 @@ from backend.models import (
     HardwareModeResponse,
     HardwareStatusResponse,
     HealthResponse,
-    ProfileId,
     ProfileInfo,
     ScanRequest,
-    SurfaceType,
     TelemetryFrame,
 )
 from backend.pipeline.exporter import export_glb, export_hull_stl, export_mjcf, export_urdf
@@ -51,7 +50,6 @@ from backend.pipeline.orchestrator import (
     run_mock_scan,
     run_serial_scan,
 )
-from backend.hardware.mock_hardware import LOAD_CELL_Z_OFFSET_M
 
 
 logger = logging.getLogger("barytwin.backend")
@@ -63,10 +61,11 @@ def _parse_float_env(name: str, default: float) -> float:
         return default
     try:
         val = float(raw.strip())
-    except ValueError:
-        logger.warning("Ignoring invalid float env %s=%r; using default %.5f", name, raw, default)
-        return default
-    return val if math.isfinite(val) else default
+    except ValueError as exc:
+        raise ValueError(f"Invalid numeric setting for {name}.") from exc
+    if not math.isfinite(val):
+        raise ValueError(f"Invalid numeric setting for {name}.")
+    return val
 
 
 def _get_cors_origins() -> List[str]:
@@ -87,12 +86,21 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
         or os.getenv("TWINFORGE_SERIAL_PORT")
         or ""
     ).strip() or None
-    if env_mode == "serial" and env_port:
-        await hardware_manager.set_mode(HardwareModeRequest(mode="serial", port=env_port))
+    global _latest_twin
+    if env_mode not in ("mock", "serial"):
+        raise RuntimeError("Unknown hardware mode.")
+    _latest_twin = None
+    if env_mode == "serial":
+        result = await hardware_manager.set_mode(HardwareModeRequest(mode="serial", port=env_port))
+        if not result.connected:
+            raise RuntimeError("Serial mode requested but no hardware connection was established.")
     try:
         yield
     finally:
         await asyncio.to_thread(hardware_manager._close_bridge_sync)
+        hardware_manager.mode = "mock"
+        hardware_manager.active_port = None
+        _latest_twin = None
 
 
 app = FastAPI(
@@ -102,12 +110,25 @@ app = FastAPI(
     lifespan=_lifespan,
 )
 
+_origins = _get_cors_origins()
+
+
+@app.middleware("http")
+async def check_control_origin(request: Request, call_next):
+    # CORS alone does not prevent a simple cross-origin POST from moving motors.
+    origin = request.headers.get("origin")
+    if request.method == "POST" and origin is not None and origin not in _origins:
+        return JSONResponse({"detail": "Untrusted control origin."}, status_code=403)
+    return await call_next(request)
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_get_cors_origins(),
+    allow_origins=_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Scan-ID", "X-Twin-Source", "Content-Disposition"],
 )
 
 
@@ -128,7 +149,8 @@ class TelemetryConnectionManager:
         dead: List[WebSocket] = []
         for ws in list(self._connections):
             try:
-                await ws.send_json(payload)
+                async with asyncio.timeout(1.0):
+                    await ws.send_json(payload)
             except Exception:
                 dead.append(ws)
         for ws in dead:
@@ -177,13 +199,15 @@ class HardwareModeManager:
         try:
             # Verify live ESP32-S3 NDJSON protocol handshake (retry once if USB-CDC boot banner arrived)
             try:
-                bridge.read_sensors()
+                handshake = bridge.read_sensors()
             except SerialRpcError as first_exc:
                 if first_exc.status_code != "INVALID_JSON":
                     raise
                 time.sleep(0.05)
                 transport.reset_input_buffer()
-                bridge.read_sensors()
+                handshake = bridge.read_sensors()
+            if handshake.status != "OK" or handshake.state not in ("IDLE", "FAULT"):
+                raise SerialRpcError("Device did not acknowledge the sensor handshake.")
         except Exception:
             bridge.close()
             raise
@@ -196,7 +220,7 @@ class HardwareModeManager:
             active_port=self.active_port,
             connected=self.connected,
             calibrated=self.calibrated,
-            available_ports=ports,
+            available_ports=[p for p in ports if is_allowed_serial_port(p.device, [p.device])],
         )
 
     async def set_mode(self, req: HardwareModeRequest) -> HardwareModeResponse:
@@ -286,14 +310,21 @@ async def get_hardware_ports() -> HardwareStatusResponse:
     return await hardware_manager.get_status()
 
 
+@asynccontextmanager
+async def _exclusive_operation() -> AsyncIterator[None]:
+    # No deferred motor commands. A busy client must consciously retry.
+    if _scan_lock.locked():
+        raise HTTPException(status_code=409, detail="A scan, calibration or mode switch is in progress.")
+    async with _scan_lock:
+        yield
+
+
 @app.post("/api/hardware/mode", response_model=HardwareModeResponse)
 async def post_hardware_mode(request: HardwareModeRequest) -> HardwareModeResponse:
-    if _scan_lock.locked():
-        raise HTTPException(
-            status_code=409,
-            detail="Cannot switch hardware mode while a scan or Phase 0 calibration is in progress.",
-        )
-    return await hardware_manager.set_mode(request)
+    global _latest_twin
+    async with _exclusive_operation():
+        _latest_twin = None
+        return await hardware_manager.set_mode(request)
 
 
 @app.post("/api/hardware/calibrate", response_model=HardwareCalibrationResponse)
@@ -302,16 +333,19 @@ async def post_hardware_calibrate() -> HardwareCalibrationResponse:
 
     Must be run with the turntable EMPTY before placing an object and clicking Run Scan.
     """
-    async with _scan_lock:
+    global _latest_twin
+    async with _exclusive_operation():
         if not (hardware_manager.mode == "serial" and hardware_manager.connected and hardware_manager.bridge is not None):
             raise HTTPException(
                 status_code=409,
                 detail="Connect an ESP32-S3 serial device before running Phase 0 empty-table calibration.",
             )
+        _latest_twin = None
+        hardware_manager._clear_calibration()
         is_phys = hardware_manager.bridge.is_physical_serial
         default_z_home_mm = CAD_HARDWARE_Z_HOME_OFFSET_MM if is_phys else 0.0
-        z_home_off_mm = _parse_float_env("BARYTWIN_Z_HOME_OFFSET_MM", default_z_home_mm)
         try:
+            z_home_off_mm = _parse_float_env("BARYTWIN_Z_HOME_OFFSET_MM", default_z_home_mm)
             tilt_map = await calibrate_empty_table_tilt_tare(
                 hardware_manager.bridge,
                 z_home_offset_mm=z_home_off_mm,
@@ -319,12 +353,13 @@ async def post_hardware_calibrate() -> HardwareCalibrationResponse:
             mag_map = await calibrate_empty_table_magnetic_baseline(
                 hardware_manager.bridge,
                 z_home_offset_mm=z_home_off_mm,
+                empty_mass_g=float(sum(tilt_map[0.0])) * 1000 / GRAVITY_M_S2,
             )
-        except (SerialRpcError, TimeoutError, ValueError, RuntimeError) as exc:
-            raise HTTPException(
-                status_code=503,
-                detail=f"Phase 0 empty-table calibration failed: {exc}",
-            ) from exc
+        except (TimeoutError, ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=503, detail=f"Phase 0 empty-table calibration failed: {exc}") from exc
+        except Exception as exc:
+            logger.exception("Unexpected calibration failure")
+            raise HTTPException(status_code=503, detail="Calibration failed. Check hardware status.") from exc
         hardware_manager.tilt_tare_map = tilt_map
         hardware_manager.magnetic_baseline_map = mag_map
         return HardwareCalibrationResponse(
@@ -333,7 +368,8 @@ async def post_hardware_calibrate() -> HardwareCalibrationResponse:
             magnetic_points=len(mag_map),
             message=(
                 f"Empty-table Phase 0 complete ({len(tilt_map)} tilt-tare angles, "
-                f"{len(mag_map)} 3D magnetic baseline samples). Place object and run scan."
+                f"{len(mag_map)} 3D magnetic baseline samples). Verify cell scale and secure the object "
+                "before the 32° tilt sweep. USB STOP cannot interrupt a motion."
             ),
         )
 
@@ -344,15 +380,15 @@ async def get_profiles() -> List[ProfileInfo]:
 
 
 async def _execute_scan(
-    *,
-    profile_id: ProfileId,
-    surface: SurfaceType,
-    seed: int,
-    telemetry_callback: Optional[TelemetryCallback] = None,
-    step_delay_s: float = 0.0,
+    request: ScanRequest, telemetry_callback: Optional[TelemetryCallback] = None,
 ) -> DigitalTwinResult:
-    """Route scan execution to ESP32-S3 Serial orchestrator when connected, else Mock."""
-    if hardware_manager.mode == "serial" and hardware_manager.connected and hardware_manager.bridge is not None:
+    if request.expected_mode != hardware_manager.mode:
+        raise HTTPException(status_code=409, detail="Hardware mode changed. Refresh before scanning.")
+    kwargs = dict(profile_id=request.profile_id, surface=request.surface, seed=request.seed,
+                  telemetry_callback=telemetry_callback, step_delay_s=0.015 if telemetry_callback else 0.0)
+    if hardware_manager.mode == "serial":
+        if not hardware_manager.calibrated or hardware_manager.bridge is None:
+            raise HTTPException(status_code=409, detail="Connect hardware and run empty-table Phase 0 first.")
         is_phys = hardware_manager.bridge.is_physical_serial
         default_z_off = CAD_HARDWARE_LOAD_CELL_Z_OFFSET_M if is_phys else LOAD_CELL_Z_OFFSET_M
         default_mag_az = CAD_HARDWARE_MAG_SENSOR_AZIMUTH_DEG if is_phys else 0.0
@@ -360,149 +396,140 @@ async def _execute_scan(
         z_offset_m = _parse_float_env("BARYTWIN_LOAD_CELL_Z_OFFSET_M", default_z_off)
         mag_az_deg = _parse_float_env("BARYTWIN_MAG_SENSOR_AZIMUTH_DEG", default_mag_az)
         z_home_off_mm = _parse_float_env("BARYTWIN_Z_HOME_OFFSET_MM", default_z_home_mm)
-        env_skip_tare = os.getenv("BARYTWIN_SKIP_TARE", "").strip().lower() in ("1", "true", "yes")
-        use_skip_tare = bool(hardware_manager.calibrated or env_skip_tare)
         return await run_serial_scan(
             bridge=hardware_manager.bridge,
-            profile_id=profile_id,
-            surface=surface,
-            seed=seed,
-            telemetry_callback=telemetry_callback,
-            step_delay_s=step_delay_s,
-            skip_tare=use_skip_tare,
+            **kwargs,
             tilt_tare_map=hardware_manager.tilt_tare_map,
             magnetic_baseline_map=hardware_manager.magnetic_baseline_map,
             load_cell_z_offset_m=z_offset_m,
             mag_sensor_azimuth_deg=mag_az_deg,
             z_home_offset_mm=z_home_off_mm,
         )
-    return await run_mock_scan(
-        profile_id=profile_id,
-        surface=surface,
-        seed=seed,
-        telemetry_callback=telemetry_callback,
-        step_delay_s=step_delay_s,
-    )
+    return await run_mock_scan(**kwargs)
+
+
+async def _scan(request: ScanRequest, callback: Optional[TelemetryCallback] = None) -> DigitalTwinResult:
+    global _latest_twin
+    async with _exclusive_operation():
+        try:
+            result = await _execute_scan(request, callback)
+        except HTTPException:
+            # Rejected before acquisition (mode mismatch or missing Phase 0).
+            raise
+        except (Exception, asyncio.CancelledError) as exc:
+            _latest_twin = None
+            if hardware_manager.mode == "serial":
+                hardware_manager._clear_calibration()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            if isinstance(exc, (TimeoutError, ValueError, RuntimeError)):
+                raise HTTPException(status_code=503, detail=f"Scan failed: {exc}") from exc
+            logger.exception("Unexpected scan failure")
+            raise HTTPException(status_code=503, detail="Scan failed. Check hardware status.") from exc
+        _latest_twin = result
+        return result
 
 
 @app.post("/api/scan/run", response_model=DigitalTwinResult)
 async def post_scan_run(request: ScanRequest) -> DigitalTwinResult:
-    global _latest_twin
-    async with _scan_lock:
-        try:
-            result = await _execute_scan(
-                profile_id=request.profile_id,
-                surface=request.surface,
-                seed=request.seed,
-                telemetry_callback=None,
-                step_delay_s=0.0,
-            )
-        except (SerialRpcError, TimeoutError, ValueError, RuntimeError) as exc:
-            raise HTTPException(status_code=503, detail=f"ESP32-S3 serial scan failed: {exc}") from exc
-        _latest_twin = result
-        return result
+    return await _scan(request)
 
 
 @app.get("/api/twin/latest", response_model=DigitalTwinResult)
 async def get_twin_latest() -> DigitalTwinResult:
     global _latest_twin
     if _latest_twin is None:
-        async with _scan_lock:
-            if _latest_twin is None:
-                _latest_twin = await run_mock_scan(
-                    profile_id="trick_cube",
-                    surface="acrylic",
-                    seed=42,
-                    telemetry_callback=None,
-                    step_delay_s=0.0,
-                )
+        async with _exclusive_operation():
+            if hardware_manager.mode != "mock":
+                raise HTTPException(status_code=404, detail="No serial scan available.")
+            _latest_twin = await run_mock_scan()
     return _latest_twin
 
 
+def _export_target(scan_id: str | None) -> DigitalTwinResult:
+    if _latest_twin is None:
+        raise HTTPException(status_code=404, detail="Run a scan before exporting.")
+    if scan_id is not None and scan_id != _latest_twin.scan_id:
+        raise HTTPException(status_code=409, detail="Scan changed. Refresh before exporting.")
+    return _latest_twin
+
+
+async def _export(exporter, twin: DigitalTwinResult, *args):
+    try:
+        return await asyncio.to_thread(exporter, twin, *args)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Cannot export this twin: {exc}") from exc
+
+
 @app.get("/api/twin/export/{fmt}")
-async def get_twin_export(fmt: Literal["urdf", "mjcf", "glb"]) -> Response:
-    twin = await get_twin_latest()
+async def get_twin_export(fmt: Literal["urdf", "mjcf", "glb"], scan_id: str | None = None) -> Response:
+    twin = _export_target(scan_id)
     safe_pid = re.sub(r"[^a-zA-Z0-9_-]", "_", twin.profile_id)
     filename = f"{safe_pid}.{fmt}"
-    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    headers = {"X-Scan-ID": twin.scan_id, "X-Twin-Source": twin.source, "Content-Disposition": f'attachment; filename="{filename}"'}
 
     if fmt == "urdf":
-        xml_str = await asyncio.to_thread(export_urdf, twin)
+        xml_str = await _export(export_urdf, twin)
         return Response(content=xml_str, media_type="application/xml", headers=headers)
     if fmt == "mjcf":
-        xml_str = await asyncio.to_thread(export_mjcf, twin)
+        xml_str = await _export(export_mjcf, twin)
         return Response(content=xml_str, media_type="application/xml", headers=headers)
-    glb_bytes = await asyncio.to_thread(export_glb, twin)
+    glb_bytes = await _export(export_glb, twin)
     return Response(content=glb_bytes, media_type="model/gltf-binary", headers=headers)
 
 
 @app.get("/api/twin/export/hull/{hull_index}.stl")
-async def get_twin_export_hull_stl(hull_index: int) -> Response:
-    twin = await get_twin_latest()
+async def get_twin_export_hull_stl(hull_index: int, scan_id: str | None = None) -> Response:
+    twin = _export_target(scan_id)
     safe_pid = re.sub(r"[^a-zA-Z0-9_-]", "_", twin.profile_id)
     try:
-        stl_bytes = await asyncio.to_thread(export_hull_stl, twin, hull_index)
+        stl_bytes = await _export(export_hull_stl, twin, hull_index)
     except IndexError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    headers = {"Content-Disposition": f'attachment; filename="{safe_pid}_hull_{hull_index}.stl"'}
+    headers = {"X-Scan-ID": twin.scan_id, "X-Twin-Source": twin.source, "Content-Disposition": f'attachment; filename="{safe_pid}_hull_{hull_index}.stl"'}
     return Response(content=stl_bytes, media_type="model/stl", headers=headers)
 
 
 @app.websocket("/ws/telemetry")
 async def websocket_telemetry(websocket: WebSocket) -> None:
-    global _latest_twin
+    origin = websocket.headers.get("origin")
+    if origin is not None and origin not in _origins:
+        await websocket.close(code=1008)
+        return
     await ws_manager.connect(websocket)
+
+    running: asyncio.Task[None] | None = None
+
+    async def broadcast_frame(frame: TelemetryFrame) -> None:
+        await ws_manager.broadcast_json(frame.model_dump())
+
+    async def perform(request: ScanRequest) -> None:
+        try:
+            result = await _scan(request, broadcast_frame)
+            await websocket.send_json({"type": "scan_complete", "result": result.model_dump()})
+        except HTTPException as exc:
+            await websocket.send_json({"type": "error", "message": exc.detail})
+
     try:
         while True:
-            message = await websocket.receive_json()
-            action = message.get("action")
-            if action == "start_scan":
-                try:
-                    req = ScanRequest(
-                        profile_id=message.get("profile_id", "trick_cube"),
-                        surface=message.get("surface", "acrylic"),
-                        seed=int(message.get("seed", 42)),
-                    )
-                except (ValidationError, ValueError, TypeError) as exc:
-                    await websocket.send_json({"type": "error", "message": str(exc)})
-                    continue
-
-                if _scan_lock.locked():
-                    await websocket.send_json(
-                        {"type": "error", "message": "A scan is already in progress."}
-                    )
-                    continue
-
-                async def _broadcast_frame(frame: TelemetryFrame) -> None:
-                    await ws_manager.broadcast_json(frame.model_dump())
-
-                async with _scan_lock:
-                    try:
-                        result = await _execute_scan(
-                            profile_id=req.profile_id,
-                            surface=req.surface,
-                            seed=req.seed,
-                            telemetry_callback=_broadcast_frame,
-                            step_delay_s=0.015,
-                        )
-                    except (SerialRpcError, TimeoutError, ValueError, RuntimeError) as exc:
-                        await websocket.send_json(
-                            {"type": "error", "message": f"ESP32-S3 serial scan failed: {exc}"}
-                        )
-                        continue
-                    _latest_twin = result
-                    await ws_manager.broadcast_json(
-                        {
-                            "type": "scan_complete",
-                            "result": result.model_dump(),
-                        }
-                    )
-            else:
-                await websocket.send_json(
-                    {"type": "error", "message": f"Unsupported action: {action}"}
-                )
+            try:
+                message = await websocket.receive_json()
+                if not isinstance(message, dict) or message.get("action") != "start_scan":
+                    raise ValueError("Expected a start_scan object.")
+                request = ScanRequest.model_validate({k: v for k, v in message.items() if k != "action"})
+                # Keep reading while scanning. Never queue a second motion on this socket.
+                if running is not None:
+                    if not running.done():
+                        raise ValueError("A scan is already in progress.")
+                    await running
+                running = asyncio.create_task(perform(request))
+            except (ValidationError, ValueError) as exc:
+                await websocket.send_json({"type": "error", "message": str(exc)})
     except WebSocketDisconnect:
+        pass
+    finally:
         ws_manager.disconnect(websocket)
-    except Exception as exc:
-        logger.warning("WebSocket telemetry error: %s", exc)
-        ws_manager.disconnect(websocket)
+        if running is not None:
+            if not running.done():
+                running.cancel()
+            await asyncio.gather(running, return_exceptions=True)

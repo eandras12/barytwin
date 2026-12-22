@@ -13,6 +13,7 @@ import { FrictionLab } from './components/FrictionLab';
 import { LayerSwitcher } from './components/LayerSwitcher';
 import { TelemetryPanel } from './components/TelemetryPanel';
 import { TwinViewport } from './components/TwinViewport';
+import { canScan } from './utils/acquisition';
 import { useTwinBackend } from './hooks/useTwinBackend';
 import type { LayerVisibility, SurfaceType } from './types/twin';
 
@@ -76,8 +77,8 @@ export default function App() {
     }
   }, [twin]);
 
-  const activeMode = hardwareStatus?.mode ?? health?.mode ?? 'mock';
-  const isBusy = isScanning || isCalibratingHardware;
+  const activeMode = hardwareStatus?.mode;
+  const isBusy = isScanning || isCalibratingHardware || isSwitchingHardware || isLoading;
 
   const handleToggleLayer = (key: keyof LayerVisibility) => {
     setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -90,7 +91,7 @@ export default function App() {
   const handleProfileChange = (profileId: string) => {
     setSelectedProfile(profileId);
     // Only auto-trigger scans on dropdown change in mock mode; never fire real steppers unexpectedly in serial mode.
-    if (activeMode === 'mock') {
+    if (!isBusy && activeMode === 'mock') {
       void startScan(profileId, selectedSurface, 42);
     }
   };
@@ -109,9 +110,9 @@ export default function App() {
   return (
     <div className="flex min-h-screen w-full flex-col bg-surface-950 text-zinc-100 lg:h-screen lg:overflow-hidden">
       {/* Top Workbench Bar (40px) */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-surface-700 bg-surface-900 px-3 lg:h-10 lg:flex-nowrap lg:py-0 py-1.5">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-surface-700 bg-surface-900 px-3 xl:h-10 xl:flex-nowrap lg:py-0 py-1.5">
         {/* Left: Brand + View Tabs */}
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 pr-1">
             <Crosshair className="h-3.5 w-3.5 shrink-0 stroke-[1.9] text-sky-400" />
             <span className="text-[13px] font-semibold tracking-tight text-zinc-100">
@@ -138,7 +139,7 @@ export default function App() {
                   aria-selected={isActive}
                   data-view-tab={tab.id}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`relative flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium transition-colors lg:h-10 lg:py-0 ${
+                  className={`relative flex items-center gap-1.5 px-1 sm:px-2.5 py-2 text-xs font-medium transition-colors lg:h-10 lg:py-0 ${
                     isActive
                       ? 'text-zinc-100'
                       : 'text-zinc-500 hover:bg-surface-850 hover:text-zinc-300'
@@ -200,7 +201,9 @@ export default function App() {
           <button
             type="button"
             onClick={handleRunScan}
-            disabled={isBusy || isSwitchingHardware}
+            disabled={isBusy || !canScan(hardwareStatus)}
+            title={activeMode === 'serial' && !canScan(hardwareStatus)
+              ? 'Connect and zero the empty table before scanning' : undefined}
             className="inline-flex h-7 items-center gap-1.5 rounded-sm bg-zinc-100 px-3 font-mono text-[11px] font-semibold uppercase tracking-wide text-zinc-950 tabular-nums transition-colors hover:bg-white active:bg-zinc-200 disabled:cursor-not-allowed disabled:bg-surface-800 disabled:text-zinc-500"
           >
             <Play className={`h-3 w-3 fill-current ${isScanning ? 'animate-pulse' : ''}`} />
@@ -208,6 +211,20 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {twin && (
+        <div role="status" className="shrink-0 border-b border-surface-700 bg-surface-900 px-3 py-1 font-mono text-[11px] text-sky-200">
+          {twin.source === 'serial'
+            ? 'Serial load cells, IMU and magnetic data · Synthetic geometry, friction, video and slide reference'
+            : twin.source === 'loopback'
+              ? 'Serial loopback · All inputs are synthetic'
+              : 'Mock scan · All inputs are synthetic'}
+          <span className="ml-2 text-zinc-300">{twin.profile_id} · {twin.surface}</span>
+          {(selectedSurface !== twin.surface || selectedProfile !== twin.profile_id) && (
+            <span className="ml-2 text-amber-300">Selection changed. Run a scan to update the result.</span>
+          )}
+        </div>
+      )}
 
       {/* Optional Slim Error Strip */}
       {error && (
@@ -218,11 +235,12 @@ export default function App() {
           </div>
           <button
             type="button"
+            disabled={isBusy}
             onClick={() => void refreshLatest()}
             className="inline-flex items-center gap-1 border border-rose-400/40 px-2 py-0.5 text-[10px] uppercase text-rose-100 transition hover:bg-rose-500/20"
           >
             <RefreshCw className="h-3 w-3" />
-            Retry
+            Refresh status
           </button>
         </div>
       )}
@@ -242,11 +260,16 @@ export default function App() {
 
           {activeTab === 'friction' && (
             <div className="min-h-0 flex-1 overflow-y-auto">
-              <FrictionLab
-                twin={twin}
-                selectedSurface={selectedSurface}
-                onSelectSurface={handleSurfaceChange}
-              />
+              {twin ? (
+                <FrictionLab
+                  key={twin.scan_id}
+                  twin={twin}
+                  selectedSurface={selectedSurface}
+                  onSelectSurface={handleSurfaceChange}
+                />
+              ) : (
+                <p className="p-6 font-mono text-xs text-zinc-400">Run a scan to load the incline simulation.</p>
+              )}
             </div>
           )}
 
@@ -263,12 +286,10 @@ export default function App() {
           className="flex min-h-0 w-full shrink-0 flex-col border-t border-surface-700 bg-surface-900 lg:w-[320px] lg:border-l lg:border-t-0 xl:w-[340px]"
         >
           <TelemetryPanel
-            profiles={profiles}
+            isLoading={isLoading}
             selectedProfile={selectedProfile}
             selectedSurface={selectedSurface}
-            onSelectProfile={handleProfileChange}
             onSelectSurface={handleSurfaceChange}
-            onRunScan={handleRunScan}
             isScanning={isScanning}
             telemetry={telemetry}
             twin={twin}
@@ -308,16 +329,18 @@ export default function App() {
 
           <span
             className={`shrink-0 uppercase ${
-              activeMode === 'serial' ? 'text-emerald-400' : 'text-zinc-400'
+              activeMode === 'serial' && hardwareStatus?.connected ? 'text-sky-300' : 'text-zinc-400'
             }`}
           >
-            {activeMode === 'serial' ? 'ESP32 SERIAL' : 'MOCK SIM'}
+            {activeMode === 'serial'
+              ? (hardwareStatus?.connected ? 'ESP32 SERIAL' : 'SERIAL OFFLINE')
+              : activeMode === 'mock' ? 'MOCK SIM' : 'MODE UNKNOWN'}
           </span>
 
           <span className="hidden h-3 w-px shrink-0 bg-surface-700 sm:inline-block" />
 
           <span className="hidden truncate text-zinc-400 sm:inline">
-            {twin ? `${twin.profile_id} · ${selectedSurface}` : selectedProfile}
+            {twin ? `${twin.profile_id} · ${twin.surface}` : selectedProfile}
           </span>
 
           <span className="hidden h-3 w-px shrink-0 bg-surface-700 md:inline-block" />
@@ -330,7 +353,9 @@ export default function App() {
         <div className="flex shrink-0 items-center gap-3">
           {twin && (
             <span className="hidden text-zinc-400 sm:inline">
-              CoM Δ {twin.physics_com.cross_validation_error_mm.toFixed(2)} mm
+              {twin.physics_com.cross_validation_error_mm == null
+                ? 'CoM unverified'
+                : `CoM Δ ${twin.physics_com.cross_validation_error_mm.toFixed(2)} mm`}
             </span>
           )}
           <span className="hidden h-3 w-px bg-surface-700 md:inline-block" />

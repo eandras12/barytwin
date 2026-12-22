@@ -21,6 +21,7 @@ from backend.models import Sim2RealCalibrationData, Sim2RealCurvePoint, SurfaceT
 
 SIM_TIMESTEP_S = 0.002
 DISPLAY_CURVE_POINTS = 25
+MAX_FIT_RMSE_MM = 5.0  # Spiral 2 AC-3
 
 
 def _build_incline_mjcf_xml(
@@ -34,11 +35,8 @@ def _build_incline_mjcf_xml(
     gx = GRAVITY_M_S2 * math.sin(theta)
     gz = -GRAVITY_M_S2 * math.cos(theta)
 
-    lx = max(float(dimensions_m[0]), 0.02)
-    ly = max(float(dimensions_m[1]), 0.02)
-    lz = max(float(dimensions_m[2]), 0.02)
+    lx, ly, lz = dimensions_m
     hx, hy, hz = lx * 0.5, ly * 0.5, lz * 0.5
-    mass = max(float(mass_kg), 0.01)
 
     # Floor friction is set near zero so effective contact friction max(floor, box) == box mu_k.
     # solref timeconst=0.005 (>= 2.5 * timestep) + elliptic cone avoids pyramidal contact stiffness jitter.
@@ -51,7 +49,7 @@ def _build_incline_mjcf_xml(
     <body name="slider" pos="0 0 {hz:.6f}">
       <joint name="slide_x" type="slide" axis="1 0 0" damping="0"/>
       <joint name="slide_z" type="slide" axis="0 0 1" damping="0"/>
-      <geom name="slider_geom" type="box" size="{hx:.6f} {hy:.6f} {hz:.6f}" mass="{mass:.6f}"
+      <geom name="slider_geom" type="box" size="{hx:.6f} {hy:.6f} {hz:.6f}" mass="{mass_kg:.6f}"
             condim="3" friction="{mu_k_init:.6f} 0.005 0.0001"
             solref="0.005 1" solimp="0.95 0.99 0.0005"/>
     </body>
@@ -98,8 +96,10 @@ def _simulate_slide_curve_mm(
     for step_idx in range(1, n_steps + 1):
         mujoco.mj_step(model, data)
         sim_t[step_idx] = float(data.time)
-        sim_x_mm[step_idx] = max(0.0, float(data.qpos[0]) * 1000.0)
+        sim_x_mm[step_idx] = float(data.qpos[0]) * 1000.0
 
+    if not np.all(np.isfinite(sim_x_mm)) or not np.all(np.diff(sim_t) > 0):
+        raise RuntimeError("Invalid MuJoCo slide trajectory.")
     return np.interp(times_s, sim_t, sim_x_mm)
 
 
@@ -131,13 +131,32 @@ def calibrate_sim2real_mujoco(
     measured_curve: Sequence[Tuple[float, float]],
     mu_k_initial: float,
 ) -> Sim2RealCalibrationData:
-    """Calibrate MuJoCo kinetic friction `mu_k` against a measured incline slide curve."""
-    times_s = np.array([pt[0] for pt in measured_curve], dtype=float)
-    meas_mm = np.array([pt[1] for pt in measured_curve], dtype=float)
+    """Fit kinetic friction on an ideal, unbounded incline, starting from rest.
 
-    if not slipped or len(times_s) < 2 or float(meas_mm.max()) < 0.5:
+    On a stationary trace, slipped=False denotes no fit. Both friction fields
+    retain the input prior and RMSE describes just the zero-motion reference.
+    """
+    dims = np.asarray(dimensions_m, dtype=float)
+    if (
+        dims.shape != (3,) or not np.isfinite(dims).all() or np.any(dims <= 0.0)
+        or not math.isfinite(mass_kg) or mass_kg <= 0.0
+        or not math.isfinite(mu_k_initial) or mu_k_initial < 0.0
+        or not 0.0 <= test_angle_deg <= 40.0
+    ):
+        raise ValueError("Invalid dimensions, mass, prior friction or tilt angle.")
+    curve = np.asarray(measured_curve, dtype=float)
+    if curve.ndim != 2 or curve.shape[1] != 2 or len(curve) < 3 or not np.isfinite(curve).all():
+        raise ValueError("Expected at least three finite (time, displacement) samples.")
+    times_s, meas_mm = curve.T
+    if times_s[0] != 0.0 or np.any(np.diff(times_s) <= 0.0):
+        raise ValueError("Slide sample times must start at zero and strictly increase.")
+    if abs(meas_mm[0]) >= 0.5 or np.any(meas_mm < -0.5):
+        raise ValueError("Expected downslope displacement relative to the starting position.")
+    if not slipped:
+        if np.max(np.abs(meas_mm)) >= 0.5:
+            raise ValueError("No-slip flag contradicts the supplied displacement.")
         zero_sim = np.zeros_like(meas_mm)
-        no_slip_rmse = float(np.sqrt(np.mean((zero_sim - meas_mm) ** 2))) if len(meas_mm) else 0.0
+        no_slip_rmse = float(np.sqrt(np.mean(meas_mm ** 2)))
         return Sim2RealCalibrationData(
             engine="mujoco",
             mujoco_version=mujoco.__version__,
@@ -154,6 +173,16 @@ def calibrate_sim2real_mujoco(
     theta = math.radians(test_angle_deg)
     gx = GRAVITY_M_S2 * math.sin(theta)
     gz = -GRAVITY_M_S2 * math.cos(theta)
+    if meas_mm[-1] < 0.5 or gx <= 0.0:
+        raise ValueError("Insufficient downslope motion for kinetic friction fitting.")
+
+    # Independent estimate from s(t) = a t² / 2. Passing through the profile's
+    # prior here would make agreement with the synthetic truth tautological.
+    basis = 0.5 * times_s**2
+    accel = float(np.dot(basis, meas_mm * 0.001) / np.dot(basis, basis))
+    mu_k_estimate = (gx - accel) / -gz
+    if not math.isfinite(mu_k_estimate) or mu_k_estimate < 0.0 or accel <= 0.0:
+        raise ValueError("Slide acceleration is inconsistent with passive friction.")
 
     xml = _build_incline_mjcf_xml(
         mass_kg=mass_kg,
@@ -179,14 +208,18 @@ def calibrate_sim2real_mujoco(
         return float(np.sqrt(np.mean(diff * diff)))
 
     # Strictly bound upper mu_k below tan(theta) so optimizer never enters the flat no-slip plateau.
-    mu_upper = min(1.20, max(0.025, math.tan(theta) * 0.999))
-    mu_lower = min(0.01, mu_upper * 0.25)
+    mu_upper = math.tan(theta) * 0.999
+    mu_lower = 0.0001  # floor friction
+    if mu_upper <= mu_lower:
+        raise ValueError("Incline too shallow for the contact model.")
     opt = minimize_scalar(
         _objective,
         bounds=(mu_lower, mu_upper),
         method="bounded",
         options={"xatol": 1e-4, "maxiter": 40},
     )
+    if not opt.success or not math.isfinite(opt.x) or not math.isfinite(opt.fun):
+        raise RuntimeError("MuJoCo friction optimization did not converge.")
     mu_k_calibrated = float(opt.x)
     sim_best_mm = _simulate_slide_curve_mm(
         model=model,
@@ -198,6 +231,8 @@ def calibrate_sim2real_mujoco(
         gz=gz,
     )
     rmse_mm = float(np.sqrt(np.mean((sim_best_mm - meas_mm) ** 2)))
+    if not math.isfinite(rmse_mm) or rmse_mm >= MAX_FIT_RMSE_MM:
+        raise ValueError("Slide trace is inconsistent with the fitted MuJoCo model.")
 
     return Sim2RealCalibrationData(
         engine="mujoco",
@@ -205,7 +240,7 @@ def calibrate_sim2real_mujoco(
         surface=surface,
         test_angle_deg=round(float(test_angle_deg), 2),
         slipped=True,
-        mu_k_measured_est=round(float(mu_k_initial), 4),
+        mu_k_measured_est=round(mu_k_estimate, 4),
         mu_k_calibrated=round(mu_k_calibrated, 4),
         rmse_mm=round(rmse_mm, 4),
         measured_curve=_downsample_curve(times_s, meas_mm),
