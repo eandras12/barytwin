@@ -23,8 +23,8 @@ inline constexpr float kMaxTiltDeg = 40.0f;
 inline constexpr float kMinRotateDeg = -360.0f;
 inline constexpr float kMaxRotateDeg = 360.0f;
 inline constexpr float kMinZMm = 0.0f;
-// CAD: cap underside 247.5 mm, carriage top at HOME 88 + 26 mm.
-// Reserve 13.5 mm rather than running to the nominal 133.5 mm contact point.
+// The nominal cap underside at 247 mm and HOME carriage top at 88 + 26 mm
+// leave 13 mm of clearance at the software travel limit.
 inline constexpr float kMaxZMm = 120.0f;
 inline constexpr float kMinTiltParkZMm = 100.0f;
 inline constexpr std::size_t kLoadCellCount = 3;

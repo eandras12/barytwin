@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 import logging
 import math
@@ -422,23 +423,27 @@ def _verify_pose(snapshot: SerialSensorSnapshot, tilt: float, z: float, rotation
 async def _acquisition(bridge: SerialHardwareBridge) -> AsyncIterator[None]:
     """Only acknowledge a completed sweep after a verified return to rest."""
     try:
-        home = _check_rpc(await asyncio.to_thread(bridge.home), "HOME")
-        _verify_pose(home.sensors, 0, 0)
-        yield
-        level = _check_rpc(await asyncio.to_thread(bridge.move_tilt, 0.0), "LEVEL")
-        _verify_pose(level.sensors, 0, level.sensors.z_mm, level.sensors.rotation_deg)
-        _check_rpc(await asyncio.to_thread(bridge.move_rotate, 0.0), "PARK_ROTATE")
-        parked = _check_rpc(await asyncio.to_thread(bridge.move_z, 0.0), "PARK_Z")
-        _verify_pose(parked.sensors, 0, 0)
+        with bridge.command_scope():
+            home = _check_rpc(await asyncio.to_thread(bridge.home), "HOME")
+            _verify_pose(home.sensors, 0, 0)
+            yield
+            level = _check_rpc(await asyncio.to_thread(bridge.move_tilt, 0.0), "LEVEL")
+            _verify_pose(level.sensors, 0, level.sensors.z_mm, level.sensors.rotation_deg)
+            _check_rpc(await asyncio.to_thread(bridge.move_rotate, 0.0), "PARK_ROTATE")
+            parked = _check_rpc(await asyncio.to_thread(bridge.move_z, 0.0), "PARK_Z")
+            _verify_pose(parked.sensors, 0, 0)
     except BaseException:
-        # Never continue a motion sequence from an unknown pose. Preserve the first failure.
+        # The default executor may be saturated by a command waiting for STOP.
+        # Keep the acquisition lock through cleanup, even on a second cancellation.
         try:
-            # Submit synchronously. A second cancellation during disconnect or
-            # shutdown must not remove STOP from behind a pending serial RPC.
-            stop = asyncio.get_running_loop().run_in_executor(None, bridge.stop)
-            reply = await asyncio.shield(stop)
-            if (reply.status, reply.state) != ("EMERGENCY_STOP", "FAULT"):
-                raise SerialRpcError("Unexpected STOP acknowledgement.")
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix="serial-stop") as worker:
+                stop = asyncio.get_running_loop().run_in_executor(worker, bridge.stop)
+                while not stop.done():
+                    try:
+                        await asyncio.shield(stop)
+                    except asyncio.CancelledError:
+                        continue
+                stop.result()
         except Exception:
             logging.getLogger(__name__).exception("STOP could not be confirmed")
         raise
@@ -568,64 +573,62 @@ async def run_serial_scan(
 
     async with _acquisition(bridge):
         tare_resp = _check_rpc(await asyncio.to_thread(bridge.read_sensors), "READ_SENSORS")
-        try:
-            _check_rpc(await asyncio.to_thread(bridge.set_led, 220, True), "SET_LED")
-            await _emit(
-                telemetry_callback,
-                TelemetryFrame(
-                    phase="homing",
-                    progress=0.08,
-                    tilt_deg=tare_resp.sensors.tilt_deg,
-                    rotation_deg=tare_resp.sensors.rotation_deg,
-                    z_mm=tare_resp.sensors.z_mm,
-                    load_cells_g=list(tare_resp.sensors.load_cells_g),
-                    mag_uT=list(tare_resp.sensors.mag_uT),
-                    timestamp=time.time(),
-                ),
-                step_delay_s,
-            )
+        _check_rpc(await asyncio.to_thread(bridge.set_led, 220, True), "SET_LED")
+        await _emit(
+            telemetry_callback,
+            TelemetryFrame(
+                phase="homing",
+                progress=0.08,
+                tilt_deg=tare_resp.sensors.tilt_deg,
+                rotation_deg=tare_resp.sensors.rotation_deg,
+                z_mm=tare_resp.sensors.z_mm,
+                load_cells_g=list(tare_resp.sensors.load_cells_g),
+                mag_uT=list(tare_resp.sensors.mag_uT),
+                timestamp=time.time(),
+            ),
+            step_delay_s,
+        )
 
-            # Phase 2: Geometry Reconstruction + CoACD Convex Decomposition (0.16 -> 0.24)
-            mesh_adapter = SyntheticWatertightAdapter()
-            geometry = await asyncio.to_thread(mesh_adapter.reconstruct, geometry=hw.get_geometry())
-            await _emit(
-                telemetry_callback,
-                TelemetryFrame(
-                    phase="geometry_scan",
-                    progress=0.16,
-                    tilt_deg=0.0,
-                    rotation_deg=0.0,
-                    z_mm=0.0,
-                    load_cells_g=list(tare_resp.sensors.load_cells_g),
-                    mag_uT=list(tare_resp.sensors.mag_uT),
-                    timestamp=time.time(),
-                ),
-                step_delay_s,
-            )
+        # Phase 2: Geometry Reconstruction + CoACD Convex Decomposition (0.16 -> 0.24)
+        mesh_adapter = SyntheticWatertightAdapter()
+        geometry = await asyncio.to_thread(mesh_adapter.reconstruct, geometry=hw.get_geometry())
+        await _emit(
+            telemetry_callback,
+            TelemetryFrame(
+                phase="geometry_scan",
+                progress=0.16,
+                tilt_deg=0.0,
+                rotation_deg=0.0,
+                z_mm=0.0,
+                load_cells_g=list(tare_resp.sensors.load_cells_g),
+                mag_uT=list(tare_resp.sensors.mag_uT),
+                timestamp=time.time(),
+            ),
+            step_delay_s,
+        )
 
-            coacd_collision = await asyncio.to_thread(
-                run_coacd_decomposition,
-                geometry=geometry,
-                adapter_used=mesh_adapter.name,
-            )
-            await _emit(
-                telemetry_callback,
-                TelemetryFrame(
-                    phase="coacd_decomposition",
-                    progress=0.24,
-                    tilt_deg=0.0,
-                    rotation_deg=0.0,
-                    z_mm=0.0,
-                    load_cells_g=list(tare_resp.sensors.load_cells_g),
-                    mag_uT=list(tare_resp.sensors.mag_uT),
-                    timestamp=time.time(),
-                ),
-                step_delay_s,
-            )
+        coacd_collision = await asyncio.to_thread(
+            run_coacd_decomposition,
+            geometry=geometry,
+            adapter_used=mesh_adapter.name,
+        )
+        await _emit(
+            telemetry_callback,
+            TelemetryFrame(
+                phase="coacd_decomposition",
+                progress=0.24,
+                tilt_deg=0.0,
+                rotation_deg=0.0,
+                z_mm=0.0,
+                load_cells_g=list(tare_resp.sensors.load_cells_g),
+                mag_uT=list(tare_resp.sensors.mag_uT),
+                timestamp=time.time(),
+            ),
+            step_delay_s,
+        )
 
-        finally:
-            # Use the same lighting state for loaded and empty magnetic scans.
-            _check_rpc(await asyncio.to_thread(bridge.set_led, 0, False), "LED_OFF")
+        # On failure STOP cuts the light itself. Do not queue LED_OFF ahead of it.
+        _check_rpc(await asyncio.to_thread(bridge.set_led, 0, False), "LED_OFF")
 
         upright_measurements = []
         async for target, measurement, snap in _tilt_sweep(bridge, DEFAULT_TILT_ANGLES_DEG, z_park, tilt_tare_map):

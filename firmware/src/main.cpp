@@ -191,14 +191,8 @@ contract::RpcResponse FirmwareController::dispatch_rpc(
             break;
     }
 
-    resp.sensors = capture_snapshot();
-    if (resp.status == StatusCode::OK && !sensors_.sample_ok()) {
-        resp.status = StatusCode::SENSOR_FAULT;
-        resp.message = "invalid_sensor_sample";
-    }
-    if (resp.status == StatusCode::ENDSTOP_TRIGGERED ||
-        resp.status == StatusCode::SENSOR_FAULT ||
-        resp.status == StatusCode::EMERGENCY_STOP) {
+    // Disable outputs before any potentially blocking sensor read on a known fault.
+    const auto trip_fault = [&]() {
         if (resp.status == StatusCode::ENDSTOP_TRIGGERED) {
             resp.message = "endstop_fault";
         } else if (resp.status == StatusCode::EMERGENCY_STOP) {
@@ -207,6 +201,17 @@ contract::RpcResponse FirmwareController::dispatch_rpc(
         motion_.emergency_stop();
         sensors_.set_led(0, false);
         state_ = SystemState::FAULT;
+    };
+    if (resp.status == StatusCode::ENDSTOP_TRIGGERED ||
+        resp.status == StatusCode::SENSOR_FAULT ||
+        resp.status == StatusCode::EMERGENCY_STOP) {
+        trip_fault();
+    }
+    resp.sensors = capture_snapshot();
+    if (resp.status == StatusCode::OK && !sensors_.sample_ok()) {
+        resp.status = StatusCode::SENSOR_FAULT;
+        resp.message = "invalid_sensor_sample";
+        trip_fault();
     }
     resp.state = state_;
     return resp;
@@ -421,54 +426,119 @@ std::string handle_ndjson_line(FirmwareController& controller, std::string_view 
 namespace {
 twinforge::firmware::FirmwareController g_controller{};
 #ifdef ARDUINO
-char g_rx_buf[twinforge::contract::kMaxFrameBytes];
+using namespace twinforge::contract;
+
+struct Frame {
+    RpcRequest request{};
+    bool valid = false;
+    bool busy = false;
+};
+
+char g_rx_buf[kMaxFrameBytes];
 std::size_t g_rx_len = 0;
 bool g_rx_overflow = false;
+bool g_rx_busy = false;
+int g_busy_bytes = 0;
+
+// Save rejection metadata only. Serial.print() and sensor reads must never
+// run inside the pulse loop. STOP has its own slot even with 16 pending errors.
+struct Rejection {
+    uint32_t seq;
+    bool valid;
+};
+constexpr std::size_t kMaxRejections = 16;
+std::array<Rejection, kMaxRejections + 1> g_rejected{};  // +1 for fail-closed overload
+std::size_t g_rejected_count = 0;
 bool g_pending_stop_ready = false;
 uint32_t g_pending_stop_seq = 0;
+SensorSnapshot g_last_snapshot{};
 
-// Polled every 32 steps during homing/moves so a USB-CDC STOP frame cuts motor
-// power within milliseconds instead of waiting for the full trajectory to finish.
-bool check_serial_stop_pending() noexcept {
-    while (Serial.available() > 0) {
+// Both paths share a single bounded decoder. Fragments that started during
+// motion cannot become executable commands just because their LF arrives late.
+bool read_frame(Frame& frame, bool moving) noexcept {
+    for (int available = Serial.available(); available > 0; --available) {
         const int ch = Serial.read();
-        if (ch < 0) continue;
-        if (ch == twinforge::contract::kFrameDelimiter) {
-            if (g_rx_overflow) {
-                g_rx_overflow = false;
-                g_rx_len = 0;
-            } else if (g_rx_len > 0) {
-                twinforge::contract::RpcRequest req{};
-                const bool ok = twinforge::firmware::parse_request_ndjson(
-                    std::string_view(g_rx_buf, g_rx_len), req);
-                g_rx_len = 0;
-                if (ok && req.cmd == twinforge::contract::CommandType::STOP) {
-                    g_pending_stop_seq = req.seq_id;
-                    g_pending_stop_ready = true;
-                    return true;
-                }
-            }
-        } else if (g_rx_overflow) {
-            // Discard remaining bytes of oversized frame until newline
-        } else if (g_rx_len < sizeof(g_rx_buf) - 1u) {
+        if (ch < 0) break;
+        const bool busy = moving || g_busy_bytes > 0;
+        if (g_busy_bytes > 0) --g_busy_bytes;
+        if (ch == kFrameDelimiter) {
+            if (!g_rx_overflow && g_rx_len == 0) continue;
+            frame = {};
+            frame.valid = !g_rx_overflow && twinforge::firmware::parse_request_ndjson(
+                std::string_view(g_rx_buf, g_rx_len), frame.request);
+            frame.busy = g_rx_busy;
+            g_rx_overflow = false;
+            g_rx_busy = false;
+            g_rx_len = 0;
+            return true;
+        }
+        g_rx_busy |= busy;
+        if (g_rx_len < sizeof(g_rx_buf) - 1u) {
             g_rx_buf[g_rx_len++] = static_cast<char>(ch);
         } else {
             g_rx_overflow = true;
-            g_rx_len = 0;
         }
     }
     return false;
 }
 
-void flush_pending_stop() {
-    if (!g_pending_stop_ready) return;
-    g_pending_stop_ready = false;
-    twinforge::contract::RpcRequest stop_req{};
-    stop_req.seq_id = g_pending_stop_seq;
-    stop_req.cmd = twinforge::contract::CommandType::STOP;
-    const auto resp = g_controller.dispatch_rpc(stop_req);
-    const auto out = twinforge::firmware::format_response_ndjson(resp);
-    Serial.print(out.c_str());
+bool check_serial_stop_pending() noexcept {
+    Frame frame;
+    while (read_frame(frame, true)) {
+        if (frame.valid && frame.request.cmd == CommandType::STOP) {
+            g_pending_stop_seq = frame.request.seq_id;
+            g_pending_stop_ready = true;
+            return true;
+        }
+        g_rejected[g_rejected_count++] = {frame.request.seq_id, frame.valid};
+        if (g_rejected_count > kMaxRejections) return true;
+    }
+    return false;
+}
+
+void send_reply(const RpcResponse& response) {
+    Serial.print(twinforge::firmware::format_response_ndjson(response).c_str());
+}
+
+void reject_frame(Rejection rejection) {
+    RpcResponse response{};
+    response.seq_id = rejection.seq;
+    response.state = g_controller.state();
+    response.sensors = g_last_snapshot;
+    response.status = rejection.valid ? StatusCode::BUSY : StatusCode::INVALID_COMMAND;
+    response.message = rejection.valid ? "rejected_during_motion" : "invalid_ndjson_request";
+    send_reply(response);
+}
+
+void handle_frame(const Frame& frame) {
+    const auto cmd = frame.request.cmd;
+    if (!frame.valid || (frame.busy && cmd != CommandType::STOP)) {
+        reject_frame({frame.request.seq_id, frame.valid});
+        return;
+    }
+    auto response = g_controller.dispatch_rpc(frame.request);
+    g_last_snapshot = response.sensors;
+    if (cmd == CommandType::HOME || cmd == CommandType::MOVE_TILT ||
+        cmd == CommandType::MOVE_ROTATE || cmd == CommandType::MOVE_Z) {
+        g_busy_bytes = Serial.available();
+    }
+    if (g_rejected_count > kMaxRejections) response.message = "motion_rx_overload";
+    send_reply(response);
+    if (g_pending_stop_ready) {
+        // The interrupted motion already disabled the outputs and took a
+        // post-fault snapshot. Acknowledge STOP before any queued rejections.
+        g_pending_stop_ready = false;
+        response.seq_id = g_pending_stop_seq;
+        response.message = "steppers_disabled_rehome_required";
+        send_reply(response);
+    }
+    if (response.status == StatusCode::EMERGENCY_STOP) {
+        // RX may progress during either blocking write. Quarantine every byte
+        // visible through the STOP acknowledgement, including partial HOME.
+        g_busy_bytes = Serial.available();
+    }
+    for (std::size_t i = 0; i < g_rejected_count; ++i) reject_frame(g_rejected[i]);
+    g_rejected_count = 0;
 }
 #endif
 }  // namespace
@@ -483,33 +553,8 @@ void setup() {
 
 void loop() {
 #ifdef ARDUINO
-    flush_pending_stop();
-    // Bounded NDJSON line reader with true overflow latch (discards oversized frames until '\n')
-    while (Serial.available() > 0) {
-        const int ch = Serial.read();
-        if (ch < 0) continue;
-        if (ch == twinforge::contract::kFrameDelimiter) {
-            if (g_rx_overflow) {
-                g_rx_overflow = false;
-                g_rx_len = 0;
-                const auto err_out = twinforge::firmware::handle_ndjson_line(g_controller, "");
-                Serial.print(err_out.c_str());
-            } else if (g_rx_len > 0) {
-                const std::string line_copy(g_rx_buf, g_rx_len);
-                g_rx_len = 0;
-                const auto out = twinforge::firmware::handle_ndjson_line(g_controller, line_copy);
-                Serial.print(out.c_str());
-                flush_pending_stop();
-            }
-        } else if (g_rx_overflow) {
-            // Discard remaining bytes of oversized frame until newline
-        } else if (g_rx_len < sizeof(g_rx_buf) - 1u) {
-            g_rx_buf[g_rx_len++] = static_cast<char>(ch);
-        } else {
-            g_rx_overflow = true;
-            g_rx_len = 0;
-        }
-    }
+    Frame frame;
+    while (read_frame(frame, false)) handle_frame(frame);
 #else
     (void)g_controller;
 #endif

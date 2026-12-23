@@ -433,3 +433,112 @@ def test_wrong_parameter_names_cannot_select_default_scan(rig):
         ws.send_json(dict(action="start_scan", **request))
         assert ws.receive_json()["type"] == "error"
     assert not rig.command_history
+
+
+@pytest.mark.parametrize("failure", ["wrong_state", "wrong_seq", "timeout"])
+def test_failed_stop_inhibits_home_until_confirmed(rig, monkeypatch, failure):
+    bridge = main.hardware_manager.bridge
+    read = rig.read_line
+
+    def corrupt_stop(timeout_s):
+        reply = json.loads(read(timeout_s))
+        if failure == "timeout":
+            raise TimeoutError("simulated lost stop reply")
+        if failure == "wrong_seq":
+            reply["seq"] += 1
+        else:
+            reply["state"] = "IDLE"
+        return json.dumps(reply)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rig, "read_line", corrupt_stop)
+        with pytest.raises((SerialRpcError, TimeoutError)):
+            bridge.stop()
+    with pytest.raises(SerialRpcError) as error:
+        bridge.home()
+    assert error.value.status_code == "EMERGENCY_STOP"
+    assert rig.command_history == ["STOP"]
+    assert bridge.stop().state == "FAULT"
+    assert bridge.home().ok
+
+
+def test_second_cancel_waits_for_stop_ack(rig, monkeypatch):
+    bridge = main.hardware_manager.bridge
+    read = rig.read_line
+    release = threading.Event()
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        waiting = asyncio.Event()
+        acquired = asyncio.Event()
+
+        def delay_stop(timeout_s):
+            if rig.command_history[-1] == "STOP":
+                loop.call_soon_threadsafe(waiting.set)
+                assert release.wait(4)
+            return read(timeout_s)
+
+        async def scan():
+            async with main._exclusive_operation(), _acquisition(bridge):
+                acquired.set()
+                await asyncio.Future()
+
+        monkeypatch.setattr(rig, "read_line", delay_stop)
+        task = asyncio.create_task(scan())
+        try:
+            await asyncio.wait_for(acquired.wait(), 2)
+            task.cancel()
+            await asyncio.wait_for(waiting.wait(), 2)
+            task.cancel()
+            await asyncio.sleep(0)
+            assert main._scan_lock.locked() and not task.done()
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 2)
+        assert not main._scan_lock.locked()
+
+    asyncio.run(run())
+    assert rig.command_history == ["HOME", "STOP"]
+
+
+def test_cancel_during_home_serialization_prevents_transmission(rig, monkeypatch):
+    bridge = main.hardware_manager.bridge
+    release = threading.Event()
+    encode = json.dumps
+    stop = bridge.stop
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        encoding = asyncio.Event()
+        stopping = asyncio.Event()
+
+        def pause_encoder(value, **kwargs):
+            if isinstance(value, dict) and value.get("cmd") == "HOME":
+                loop.call_soon_threadsafe(encoding.set)
+                assert release.wait(5)
+            return encode(value, **kwargs)
+
+        def observe_stop():
+            loop.call_soon_threadsafe(stopping.set)
+            return stop()
+
+        async def scan():
+            async with _acquisition(bridge):
+                pytest.fail("Cancelled HOME started a scan")
+
+        monkeypatch.setattr(json, "dumps", pause_encoder)
+        monkeypatch.setattr(bridge, "stop", observe_stop)
+        task = asyncio.create_task(scan())
+        try:
+            await asyncio.wait_for(encoding.wait(), 2)
+            task.cancel()
+            await asyncio.wait_for(stopping.wait(), 2)
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 2)
+
+    asyncio.run(run())
+    assert rig.command_history == ["STOP"]
+    assert rig.state == "FAULT" and not rig.is_homed

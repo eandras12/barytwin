@@ -11,7 +11,12 @@ inline void pinMode(uint8_t, uint8_t) {}
 inline void noInterrupts() {}
 inline void interrupts() {}
 inline void yield() {}
-inline void delayMicroseconds(uint32_t) {}
+inline uint64_t elapsed_us = 0;
+inline void (*after_delay)() = nullptr;
+inline void delayMicroseconds(uint32_t us) {
+    elapsed_us += us;
+    if (after_delay != nullptr) after_delay();
+}
 inline uint32_t millis() { return 1; }
 void digitalWrite(uint8_t pin, uint8_t level);
 int digitalRead(uint8_t pin);
@@ -19,6 +24,7 @@ int digitalRead(uint8_t pin);
 struct FakeSerial {
     std::deque<char> rx;
     std::string tx;
+    void (*before_print)(const char*) = nullptr;
     void begin(uint32_t) {}
     void push_rx(const char* s) {
         for (; *s != '\0'; ++s) rx.push_back(*s);
@@ -30,7 +36,10 @@ struct FakeSerial {
         rx.pop_front();
         return ch;
     }
-    void print(const char* s) { tx += s; }
+    void print(const char* s) {
+        if (before_print != nullptr) before_print(s);
+        tx += s;
+    }
 };
 
 inline FakeSerial Serial;

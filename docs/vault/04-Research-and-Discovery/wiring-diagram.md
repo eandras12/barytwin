@@ -9,7 +9,7 @@ tags: [twinforge, hardware, wiring, esp32-s3, power, tmc2209, hx711, beginner-gu
 
 Vissza: [[00-MOC-Project-Hub]] | Nyomtatási útmutató: `cad/PRINT_AND_ASSEMBLY_GUIDE.md` | FabLab: [[fablab-equipment-inventory]]
 
-> **Ellenőrizetlen prototípusterv.** A szoftverteszt nem igazolja a bekötést vagy a fizikai védelmet. Az USB STOP futó mozgást nem tud megszakítani. Az összeszerelést a szerelési útmutató elején jelzett mechanikai kérdések lezárásáig fel kell függeszteni.
+> **Ellenőrizetlen prototípusterv.** A szoftverteszt nem igazolja a bekötést vagy a fizikai védelmet. A firmware mozgás és alaphelyzet-keresés közben is figyeli az USB `STOP` parancsot. A leállás ideje hardveren nincs bemérve. Az összeszerelést a szerelési útmutató elején jelzett mechanikai kérdések lezárásáig fel kell függeszteni.
 
 ---
 
@@ -145,7 +145,7 @@ Az egyes motorok egyedi `STEP` és `DIR` lábai:
 
 ### 6. Átvételi feltételek a motoros mérés előtt
 
-- A mechanikai ütközések, a tápellátás és a védelem független felülvizsgálata nyitott. Az USB STOP csak az aktuális parancs befejezése után futhat le.
+- A mechanikai ütközések, a tápellátás és a védelem független felülvizsgálata nyitott. Az USB `STOP` szoftveres megszakítás. A független hardveres leállítás külön ellenőrzést igényel.
 - A kapcsolók, a motorirányok és a szenzorok ellenőrzése külön próba. A `READ_SENSORS` válasz csak a jelentett értékeket mutatja. A szoftver a Z és a forgás helyzetét lépésekből becsüli.
 - A névleges 420 számlálás/gramm érzékenység és az előterhelés csatornánként mérendő. A Fázis 0 motorokat mozgat, öt billentési és 72 mágneses referenciapontot vesz fel. A tárgy a teljes folyamat alatt legyen távol.
 - A terhelt súlypontmérés 32°-ig billent. A tárgy nem csúszhat és nem borulhat. Az üres méréskor is jelen lévő, változatlan befogó és a független leállítás igazolása nélkül a terhelt próba nincs jóváhagyva. Lásd [[2026-12-22-devlog]].

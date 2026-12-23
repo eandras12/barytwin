@@ -301,3 +301,124 @@ def test_stop_before_unwritten_home_never_transmits_home(firmware_binary):
         assert bridge.move_z(10.0).status == "NOT_HOMED"
     finally:
         bridge.close()
+
+
+def test_disconnect_before_home_enters_bridge_revokes_worker(native_rig, monkeypatch):
+    """Stop a real ASGI scan while its sole worker is still outside the bridge."""
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+    import json
+    import threading
+
+    from backend.hardware.serial_bridge import SerialRpcError
+
+    bridge = api.hardware_manager.bridge
+    native_rig.write_line("@empty")
+    assert TestClient(api.app).post("/api/hardware/calibrate").status_code == 200
+    native_rig.write_line("@load")
+    sent = []
+    original_write = native_rig.write_line
+    original_home = bridge.home
+    errors = []
+
+    def record(line):
+        sent.append(json.loads(line)["cmd"])
+        original_write(line)
+
+    monkeypatch.setattr(native_rig, "write_line", record)
+
+    async def disconnect():
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        paused = asyncio.Event()
+        resume = threading.Event()
+
+        def delayed_home():
+            loop.call_soon_threadsafe(paused.set)
+            assert resume.wait(5)
+            try:
+                return original_home()
+            except SerialRpcError as exc:
+                errors.append(exc.status_code)
+                raise
+
+        monkeypatch.setattr(bridge, "home", delayed_home)
+        events = asyncio.Queue()
+        outgoing = []
+
+        async def send(event):
+            outgoing.append(event["type"])
+
+        scope = dict(type="websocket", path="/ws/telemetry", scheme="ws",
+                     headers=[], query_string=b"", root_path="", subprotocols=[])
+        task = asyncio.create_task(api.app(scope, events.get, send))
+        try:
+            await events.put({"type": "websocket.connect"})
+            await events.put({"type": "websocket.receive", "text": json.dumps(
+                {"action": "start_scan", "expected_mode": "serial"}
+            )})
+            await asyncio.wait_for(paused.wait(), 2)
+            await events.put({"type": "websocket.disconnect", "code": 1000})
+            await asyncio.wait_for(task, 2)
+            assert outgoing == ["websocket.accept"]
+            assert sent == ["STOP"]
+            assert not api.hardware_manager.calibrated and not api._scan_lock.locked()
+        finally:
+            resume.set()
+            await loop.shutdown_default_executor()
+
+    asyncio.run(disconnect())
+    assert errors == ["EMERGENCY_STOP"]
+    assert sent == ["STOP"]
+    assert bridge.move_z(10).status == "NOT_HOMED"
+    # A new command outside the cancelled acquisition can still recover.
+    assert original_home().ok
+    assert sent == ["STOP", "MOVE_Z", "HOME"]
+
+
+def test_stop_writes_before_taking_reader_even_when_idle(native_rig, monkeypatch):
+    """A check-then-release of the idle reader used to let a whole HOME overtake STOP."""
+    import json
+
+    bridge = api.hardware_manager.bridge
+    reader = bridge._lock
+    original = native_rig.write_line
+    frames = []
+
+    def record(line):
+        frames.append(json.loads(line))
+        original(line)
+
+    class Reader:
+        def acquire(self, *args, **kwargs):
+            assert frames and frames[0]["cmd"] == "STOP", "STOP checked the reader before writing"
+            return reader.acquire(*args, **kwargs)
+
+        def __enter__(self):
+            return self.acquire()
+
+        def __exit__(self, *exc):
+            reader.release()
+
+    monkeypatch.setattr(native_rig, "write_line", record)
+    monkeypatch.setattr(bridge, "_lock", Reader())
+    reply = bridge.stop()
+    assert reply.status == "EMERGENCY_STOP" and reply.seq_id == frames[0]["seq"]
+
+
+def test_parallel_stops_keep_their_own_replies(native_rig):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    bridge = api.hardware_manager.bridge
+    start = Barrier(8)
+
+    def send_stop(_):
+        start.wait(timeout=3)
+        return bridge.stop()
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        replies = list(pool.map(send_stop, range(8)))
+    assert {r.seq_id for r in replies} == set(range(1, 9))
+    assert all((r.status, r.state) == ("EMERGENCY_STOP", "FAULT") for r in replies)
+    assert bridge.home().ok

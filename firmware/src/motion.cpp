@@ -133,6 +133,30 @@ void MotionController::disable_steppers() noexcept {
     steppers_enabled_ = false;
 }
 
+#ifdef ARDUINO
+// Keep short pulses unchanged. For slow moves, keep STEP low during serial
+// processing and split the remaining wait without changing the requested period.
+bool MotionController::pulse_step(uint8_t pin, uint32_t half_us) const noexcept {
+    constexpr uint32_t max_wait_us = 1000;
+    const uint32_t high_us = std::min(half_us, max_wait_us);
+    digitalWrite(pin, kLevelHigh);
+    delayMicroseconds(high_us);
+    digitalWrite(pin, kLevelLow);
+    uint32_t remaining = 2 * half_us - high_us;
+    if (2 * half_us <= max_wait_us) {
+        delayMicroseconds(remaining);
+        return true;
+    }
+    while (remaining > 0) {
+        if (abort_requested()) return false;
+        const uint32_t chunk = std::min(remaining, max_wait_us);
+        delayMicroseconds(chunk);
+        remaining -= chunk;
+    }
+    return true;
+}
+#endif
+
 contract::StatusCode MotionController::execute_profile(uint8_t step_pin,
                                                        uint8_t dir_pin,
                                                        const TrapezoidProfile& profile) noexcept {
@@ -156,8 +180,7 @@ contract::StatusCode MotionController::execute_profile(uint8_t step_pin,
     };
     const uint32_t cruise_period_us = static_cast<uint32_t>(1000000.0f / peak_sps);
     for (int32_t i = 0; i < profile.total_steps; ++i) {
-        // Poll mid-move abort callback (e.g. incoming USB-CDC STOP) on every step for 1-step cutoff.
-        if (abort_check_ != nullptr && abort_check_()) {
+        if (abort_requested()) {
             total_steps_executed_ += i;
             emergency_stop();
             return StatusCode::EMERGENCY_STOP;
@@ -185,14 +208,20 @@ contract::StatusCode MotionController::execute_profile(uint8_t step_pin,
             period_us = static_cast<uint32_t>(1000000.0f / rate);
         }
         const uint32_t half_us = std::max<uint32_t>(5u, (period_us + 1u) / 2u);
-        digitalWrite(step_pin, kLevelHigh);
-        delayMicroseconds(half_us);
-        digitalWrite(step_pin, kLevelLow);
-        delayMicroseconds(half_us);
+        if (!pulse_step(step_pin, half_us)) {
+            total_steps_executed_ += i + 1;  // Rising edge already issued.
+            emergency_stop();
+            return StatusCode::EMERGENCY_STOP;
+        }
         // Feed ESP32 Task Watchdog Timer periodically during multi-second moves
         if ((i & 0xFF) == 0xFF) {
             yield();
         }
+    }
+    if (abort_requested()) {
+        total_steps_executed_ += profile.total_steps;
+        emergency_stop();
+        return StatusCode::EMERGENCY_STOP;
     }
     if ((tilt || z) && dest == 0 && !at_limit()) {
         total_steps_executed_ += profile.total_steps;
@@ -201,7 +230,7 @@ contract::StatusCode MotionController::execute_profile(uint8_t step_pin,
     }
 #else
     (void)step_pin;
-    if (profile.total_steps > 0 && abort_check_ != nullptr && abort_check_()) {
+    if (profile.total_steps > 0 && abort_requested()) {
         emergency_stop();
         return StatusCode::EMERGENCY_STOP;
     }
@@ -216,6 +245,10 @@ contract::StatusCode MotionController::home_all(int32_t tilt_search_steps) noexc
     using contract::StatusCode;
 
     is_homed_ = false;
+    if (abort_requested()) {
+        emergency_stop();
+        return StatusCode::EMERGENCY_STOP;
+    }
     enable_steppers();
 
 #ifdef ARDUINO
@@ -224,14 +257,10 @@ contract::StatusCode MotionController::home_all(int32_t tilt_search_steps) noexc
     digitalWrite(Pinout::kStepperTiltDir, kLevelLow);
     int32_t tilt_steps = 0;
     while (digitalRead(Pinout::kEndstopTiltHome) != kLevelLow && tilt_steps < tilt_search_steps) {
-        if (abort_check_ != nullptr && abort_check_()) {
+        if (abort_requested() || !pulse_step(Pinout::kStepperTiltStep, kHomingTiltHalfPeriodUs)) {
             emergency_stop();
             return StatusCode::EMERGENCY_STOP;
         }
-        digitalWrite(Pinout::kStepperTiltStep, kLevelHigh);
-        delayMicroseconds(kHomingTiltHalfPeriodUs);
-        digitalWrite(Pinout::kStepperTiltStep, kLevelLow);
-        delayMicroseconds(kHomingTiltHalfPeriodUs);
         ++tilt_steps;
         if ((tilt_steps & 0xFF) == 0) {
             yield();
@@ -247,15 +276,10 @@ contract::StatusCode MotionController::home_all(int32_t tilt_search_steps) noexc
     digitalWrite(Pinout::kStepperZDir, kLevelLow);
     int32_t z_steps = 0;
     while (!read_endstop_z_home() && read_endstop_tilt_home() && z_steps < kMaxZHomingSteps) {
-        if (abort_check_ != nullptr && abort_check_()) {
+        if (abort_requested() || !pulse_step(Pinout::kStepperZStep, compute_z_homing_half_period_us(z_steps))) {
             emergency_stop();
             return StatusCode::EMERGENCY_STOP;
         }
-        const uint32_t half_us = compute_z_homing_half_period_us(z_steps);
-        digitalWrite(Pinout::kStepperZStep, kLevelHigh);
-        delayMicroseconds(half_us);
-        digitalWrite(Pinout::kStepperZStep, kLevelLow);
-        delayMicroseconds(half_us);
         ++z_steps;
         if ((z_steps & 0xFF) == 0) {
             yield();
@@ -268,11 +292,11 @@ contract::StatusCode MotionController::home_all(int32_t tilt_search_steps) noexc
     }
 #else
     (void)tilt_search_steps;
-    if (abort_check_ != nullptr && abort_check_()) {
+#endif
+    if (abort_requested()) {
         emergency_stop();
         return StatusCode::EMERGENCY_STOP;
     }
-#endif
 
     tilt_steps_ = 0;
     rotate_steps_ = 0;

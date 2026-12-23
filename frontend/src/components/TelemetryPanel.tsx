@@ -347,7 +347,8 @@ export function TelemetryPanel({
             {activeHardwareMode === 'serial' && hardwareStatus?.connected && (
               <p className="font-mono text-[10px] text-amber-300">
                 Zero the empty table first. Calibration moves the motors.
-                Secure the object before the 32° scan. USB STOP cannot interrupt a running motion.
+                Secure the object before the 32° scan. USB STOP can interrupt motion, but its timing
+                is not guaranteed. Keep the independent emergency stop accessible.
               </p>
             )}
             {hardwareMessage && (

@@ -80,8 +80,7 @@ public:
         float target_mm,
         float speed_mm_per_s = kDefaultZSpeedMmPerS) noexcept;
 
-    // Optional non-blocking abort predicate polled every 32 steps during moves and homing
-    // (used on ESP32-S3 to honor an incoming USB-CDC STOP frame mid-move).
+    // Polled at every step boundary and within slow pulse periods.
     using AbortCheckFn = bool (*)() noexcept;
     void set_abort_check(AbortCheckFn fn) noexcept { abort_check_ = fn; }
 
@@ -104,6 +103,12 @@ public:
 private:
     void enable_steppers() noexcept;
     void disable_steppers() noexcept;
+    [[nodiscard]] bool abort_requested() const noexcept {
+        return abort_check_ != nullptr && abort_check_();
+    }
+#ifdef ARDUINO
+    [[nodiscard]] bool pulse_step(uint8_t pin, uint32_t half_us) const noexcept;
+#endif
     [[nodiscard]] contract::StatusCode execute_profile(uint8_t step_pin,
                                                        uint8_t dir_pin,
                                                        const TrapezoidProfile& profile) noexcept;

@@ -10,7 +10,7 @@ Optimized specifically for Széchenyi István Egyetem — Mobilis FabLab rules &
 
 Nominal dimensions for the CAD model and serial defaults:
 - Nominal 0-40 deg tilt with split Ø8 mm trunnion stub shafts (45 mm on -Y with Ø16x8 mm collar, 54 mm on +Y drive side):
-    * Clears central rotation NEMA17 by +56.8 mm on both sides (0.0 mm³ overlap; NO continuous 250 mm rod!).
+    * Nominal clearance to central rotation motor envelope: 56.85 mm on -Y and 57.85 mm on +Y.
     * Exact 7.50 mm stepped 608ZZ bearing seats (Ø22.25 x 7.50 mm pocket + Ø16.0 mm inner shoulder) in 01b_trunnion_post.
     * Coplanar 60T/20T GT2 belt plane at Y = +120.50 mm (0.00 mm offset).
     * Z-rail tower sits on -X side (X = -142 mm); +X is wide-open downhill front!
@@ -76,8 +76,8 @@ BEARING_608_WIDTH_MM = 7.0
 BEARING_608_SEAT_DEPTH_MM = BEARING_608_WIDTH_MM + 0.5  # Exact 7.50 mm pocket -> positive axial seat for 608ZZ!
 BEARING_608_SHOULDER_ID_MM = 16.0                       # Clears 608ZZ Ø12 mm inner race while retaining Ø22 mm outer race
 TRUNNION_STUB_NEG_LEN_MM = 45.0                         # -Y non-drive stub (Y in [-123, -78]: 12 mm outside 01b for Ø16x8 collar!)
-TRUNNION_STUB_POS_LEN_MM = 54.0                         # +Y 60T GT2 drive stub (Y in [+78, +132]: belt plane Y=+120.5 mm == 20T!)
-GT2_BELT_PLANE_Y_MM = 120.5                             # Exact shared belt centerline for 60T (5 mm spacer) and 20T (boss toward +Y)
+TRUNNION_STUB_POS_LEN_MM = 54.0                         # +Y stub [79, 133] spans the 60T boss [125, 133]
+GT2_BELT_PLANE_Y_MM = 120.5                             # Nominal centerline, 5 mm gap between +Y post and 60T
 ROD_8MM_CLEARANCE_DIA_MM = 8.0 + FDM_CLEARANCE_MM
 LM8UU_OD_MM = 15.0 + FDM_CLEARANCE_MM
 T8_NUT_BORE_MM = 10.3               # Standard T8 brass nut neck (10.2 mm OD); 1.25 mm wall to 4x M3 holes

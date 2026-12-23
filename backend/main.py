@@ -369,7 +369,7 @@ async def post_hardware_calibrate() -> HardwareCalibrationResponse:
             message=(
                 f"Empty-table Phase 0 complete ({len(tilt_map)} tilt-tare angles, "
                 f"{len(mag_map)} 3D magnetic baseline samples). Verify cell scale and secure the object "
-                "before the 32° tilt sweep. USB STOP cannot interrupt a motion."
+                "before the 32° tilt sweep. USB STOP can interrupt motion, but its timing is not guaranteed."
             ),
         )
 

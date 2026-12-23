@@ -1,7 +1,7 @@
 ---
 title: "BaryTwin — Project Hub (MOC)"
 status: active
-last_updated: 2026-12-22
+last_updated: 2026-12-23
 tags: [twinforge, moc, hub, status]
 ---
 
@@ -9,11 +9,11 @@ tags: [twinforge, moc, hub, status]
 
 ## Aktuális állapot
 
-**Spiral 6 – hardver nélküli ellenőrzés.** A BaryTwin V1.6 prototípus. Az aktuális szerződést a `docs/specs/spiral-6-evidence-audit.md`, az indítást és az eredmények jelentését a `README.md` rögzíti. A korábbi naplók és tervdokumentumok a saját dátumuk szerinti állapotot írják le.
+**Spiral 7 – leállítás és a szerelési geometria ellenőrzése.** A BaryTwin V1.6 prototípus. Az aktuális feltételek a `docs/specs/spiral-7-stop-and-fit.md` fájlban, az eredmények és korlátok a [[2026-12-23-devlog]] oldalon olvashatók. A korábbi naplók saját időpontjuk állapotát rögzítik.
 
 - A szoftver elkülöníti a szimulált, a protokollszimulátoros és az eszközről érkező adatokat. A geometria, az optikai képsor és a súrlódás soros módban is szintetikus. Megfordítási mérés nélkül a súlypont becslés marad.
-- A koordinátori futásban **132 Python-teszt** (köztük versenyhelyzet-mentes, nem blokkoló párhuzamos USB `STOP`), 19 frontendteszt, **291 natív firmware-ellenőrzés**, **25 szimulált Arduino-ellenőrzés** és **7 valódi `setup()`/`loop()` USB `STOP` bekötési próba** sikerült. Az ESP32-S3 célfordítás, a böngészős próba és a CAD-visszaolvasás részletei a [[2026-12-22-devlog]] oldalon találhatók.
-- **Mechanika gyártásra kész, fizikai bench próba nyitott.** Az átmenő billentőtengely kiváltva két osztott `Ø8 mm` tengelycsonkra (`-Y`: `45 mm` + `Ø16×8 mm` tengelygyűrű, `+Y`: `54 mm` + koplanáris `60T`/`20T` GT2 szíjsík `Y = +120,50 mm`-en) + pontos `7,50 mm` koaxiális `608ZZ` csapágyfészekre (`cad/verify_exports.py --rebuild`: `0,0 mm³` ütközés + pozitív mechanikai felfekvés + mutációs próba PASS!). A valós fizikai pontosság, `HX711` kalibrációs tényező, fizikai 12V vészleállító és okostelefonos fotogrammetria (V1.7) az első összeépítés után ellenőrizendő.
+- A megszakítás érvényteleníti a korábban ütemezett soros parancsokat. Az USB `STOP` reakcióidejét fizikai eszközön még nem mértük. A független leállítás és a kalibráció ellenőrzése nyitott.
+- A névleges szerelési terv 45 és 54 mm-es Ø8 mm-es csonkokkal számol. A fészkek és a tengelyek ellenőrzése a modellekre vonatkozik. A valós rögzítés, tűrés, szíjfeszítés és terhelés alatti működés mérése még hátravan. A szerelési feltételeket a `cad/PRINT_AND_ASSEMBLY_GUIDE.md` részletezi.
 
 ## Vault Térkép
 
@@ -21,12 +21,15 @@ tags: [twinforge, moc, hub, status]
 - [[architecture-overview]] — V1.6 szoftver-architektúra, ADR-001 (Prompt Looping döntések és macOS/CoACD/Dipólus pontosítások)
 
 ### 02 — Fejlesztési Naplók (Dev-Log)
-- [[2026-12-22-devlog]] — Spiral 6, eredmények és fennmaradó korlátok
+- [[2026-12-23-devlog]] — Spiral 7, a végleges kód és a nyomtatási hálók ellenőrzése
+- [[2026-12-22-devlog]] — Spiral 6 és 7, eredmények és fennmaradó korlátok
 - [[2026-12-21-devlog]] — A korábbi hét ellenőrzési kör története
 - [[2026-12-20-devlog]] — Spiral 2, Spiral 3 és Spiral 4 (ESP32-S3 C++20 Firmware, Serial Orchestrator, README & `dev.sh`) napló
 - [[2026-12-19-devlog]] — Spiral 0 bootstrap és Spiral 1 (Vertical Slice 1) napló
 
 ### 03 — Agent Review Riportok (Stage C & Stage D)
+- [[2026-12-22-spiral-7-verifier]] — Megszakítás, firmware, CAD és kiadási ellenőrzések
+- [[2026-12-22-spiral-7-critic]] — Időzítési ellenpróbák és eltolódott furatok a nyomtatási hálóban
 - [[2026-12-21-spiral-6-verifier]] — Független ellenőrzés, parancsok, ellenpróbák
 - [[2026-12-21-spiral-6-critic]] — Öt HIGH és egy MEDIUM megállapítás visszaellenőrzése
 - [[2026-12-21-full-system-audit-r7]] — Történeti jelentés a Spiral 6 előtti állapotról

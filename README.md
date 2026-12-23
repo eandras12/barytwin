@@ -4,7 +4,9 @@
 
 BaryTwin is a prototype for estimating mass, center of mass and magnetic anomalies on a tilting table. It includes a simulator, ESP32-S3 firmware and a local inspection UI. The 3–5 minute cycle, physical accuracy and assembly fit are design targets. No hardware was used in the [software audit](docs/specs/spiral-6-evidence-audit.md).
 
-**Before fabrication**, see the [assembly limits](cad/PRINT_AND_ASSEMBLY_GUIDE.md). A continuous 250 mm tilt shaft intersects the central drive motor. The proposed split shafts still need fit and retention checks. USB STOP is processed between commands and cannot interrupt a running motion.
+**Before fabrication**, see the [assembly limits](cad/PRINT_AND_ASSEMBLY_GUIDE.md). A continuous 250 mm tilt shaft intersects the central drive motor. The split shafts still require physical fit and retention checks.
+
+The firmware polls for USB `STOP` during motion and homing. If the initiating WebSocket disconnects during acquisition, the backend cancels outstanding commands and requests a stop. A confirmed stop leaves the driver disabled until a fresh `HOME`. Without a valid acknowledgement, the bridge blocks ordinary commands until a confirmed stop or reconnection. USB and host scheduling have no guaranteed response time. Keep an independent emergency stop available.
 
 The serial CoM sweep reaches 32°. It assumes a restrained object and an unchanged fixture during zeroing and acquisition. For the unrestrained 60 mm trick cube, the model's gravity line reaches the support edge at arctan((30 − 12) / 39) ≈ 24.8° if there is no slip. Review the fixture, independent stop and per-channel load calibration before any powered test. Zeroing does not establish the nominal 420 counts/g scale.
 
@@ -192,10 +194,11 @@ Use a separate environment for the optional CAD packages. The checker reads the 
 ```bash
 python3 -m venv cad/.venv
 cad/.venv/bin/python -m pip install -r cad/requirements.txt
+cad/.venv/bin/python -m unittest -v cad.test_drive_fit
 cad/.venv/bin/python cad/verify_exports.py --rebuild
 ```
 
-This checks all 45 repository files and verifies 43 rebuilt artifacts in a temporary directory. The assembly SVG and PNG are static previews checked for structure only. Mesh tolerances allow 0.11 mm in dimensions and under 0.3% in volume relative to STEP. Tessellations may differ.
+The regression tests include deliberate misalignments and incorrect diameters. The export checker reads all 45 repository files and verifies 43 rebuilt artifacts in a temporary directory. The assembly SVG and PNG are static previews checked for structure only. Mesh tolerances allow 0.11 mm in dimensions and under 0.3% in volume relative to STEP. Tessellations may differ.
 
 ### Frontend (`vitest` + TypeScript & Production Build)
 ```bash

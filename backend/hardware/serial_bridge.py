@@ -16,13 +16,15 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections import deque
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 import json
 import math
 import re
 import threading
 import time
-from typing import Any, Deque, Dict, List, Optional, Sequence
+from typing import Any, Deque, Dict, Iterator, List, Optional, Sequence
 
 import serial
 from serial.tools import list_ports
@@ -554,11 +556,13 @@ class SerialHardwareBridge:
         self._timeout_s = timeout_s
         self._lock = threading.Lock()
         self._write_lock = threading.Lock()
-        self._seq_lock = threading.Lock()
+        self._stop_lock = threading.Lock()
         self._seq_id = 0
         self._last_sensor_ms: int | None = None
-        self._inflight_written = False
-        self._cancel_before_write = False
+        # A stopped generation stays cancelled forever, including on workers
+        # that have not yet entered the bridge. Only a STOP ack opens a new one.
+        self._cancelled = threading.Event()
+        self._scope: ContextVar[threading.Event | None] = ContextVar("serial_scope", default=None)
 
     @property
     def is_open(self) -> bool:
@@ -570,13 +574,28 @@ class SerialHardwareBridge:
         return isinstance(self._transport, PySerialTransport)
 
     def close(self) -> None:
-        with self._lock:
+        with self._stop_lock, self._lock:
+            self._cancelled.set()
             self._transport.close()
 
+    @contextmanager
+    def command_scope(self) -> Iterator[None]:
+        """Bind an acquisition before asyncio.to_thread copies its context."""
+        cancelled = self._scope.get() or self._cancelled
+        token = self._scope.set(cancelled)
+        try:
+            yield
+        except BaseException:
+            # Revoke queued work synchronously, before scheduling STOP I/O.
+            cancelled.set()
+            raise
+        finally:
+            self._scope.reset(token)
+
     def _next_seq_id(self) -> int:
-        with self._seq_lock:
-            self._seq_id = self._seq_id % (2**32 - 1) + 1
-            return self._seq_id
+        # Both call sites hold _write_lock until the frame is written.
+        self._seq_id = self._seq_id % (2**32 - 1) + 1
+        return self._seq_id
 
     def _read_and_parse_reply(self, cmd: str, seq_id: int) -> SerialRpcResponse:
         effective_timeout_s = max(self._timeout_s, COMMAND_TIMEOUTS_S.get(cmd, self._timeout_s))
@@ -628,44 +647,33 @@ class SerialHardwareBridge:
         return response
 
     def _send_rpc(self, cmd: str, **payload_fields: Any) -> SerialRpcResponse:
+        cancelled = self._scope.get() or self._cancelled
         with self._lock:
-            if not self._transport.is_open:
-                raise SerialRpcError("Cannot send RPC: serial transport is closed.")
-
-            # Validate payload before entering _write_lock; allocate seq_id and write
-            # atomically inside _write_lock so a concurrent out-of-band STOP can NEVER
-            # overtake an un-written command (e.g. HOME) and let it run after STOP!
-            try:
-                json.dumps(payload_fields, separators=(",", ":"), allow_nan=False)
-            except ValueError as exc:
-                raise SerialRpcError("Non-finite command value.", status_code="INVALID_COMMAND") from exc
-
             with self._write_lock:
-                if self._cancel_before_write:
-                    self._cancel_before_write = False
-                    raise SerialRpcError(
-                        "RPC cancelled before transmission by concurrent STOP.",
-                        status_code="EMERGENCY_STOP",
-                    )
                 if not self._transport.is_open:
                     raise SerialRpcError("Cannot send RPC: serial transport is closed.")
                 seq_id = self._next_seq_id()
                 frame_dict: Dict[str, Any] = {"seq": seq_id, "cmd": cmd}
                 frame_dict.update(payload_fields)
-                line = json.dumps(frame_dict, separators=(",", ":"), allow_nan=False)
+                try:
+                    line = json.dumps(frame_dict, separators=(",", ":"), allow_nan=False)
+                except ValueError as exc:
+                    raise SerialRpcError("Non-finite command value.", status_code="INVALID_COMMAND") from exc
                 if len(line.encode("utf-8")) + 1 > MAX_FRAME_BYTES:
                     raise SerialRpcError(
                         f"Outbound NDJSON frame exceeds {MAX_FRAME_BYTES} bytes.",
                         seq_id=seq_id,
                     )
+                # Cancellation may arrive while encoding. This is the last
+                # admission point before handing the frame to the transport.
+                if cancelled.is_set():
+                    raise SerialRpcError(
+                        "RPC belongs to a stopped acquisition.",
+                        status_code="EMERGENCY_STOP",
+                        seq_id=seq_id,
+                    )
                 self._transport.write_line(line)
-                self._inflight_written = True
-
-            try:
-                return self._read_and_parse_reply(cmd, seq_id)
-            finally:
-                with self._write_lock:
-                    self._inflight_written = False
+            return self._read_and_parse_reply(cmd, seq_id)
 
     def home(self) -> SerialRpcResponse:
         return self._send_rpc("HOME")
@@ -704,29 +712,23 @@ class SerialHardwareBridge:
         )
 
     def stop(self) -> SerialRpcResponse:
-        # If idle, use the normal serialized path. If another RPC holds _lock,
-        # coordinate atomically under _write_lock:
-        # - If the in-flight RPC has NOT written yet, set _cancel_before_write=True
-        #   so it aborts without ever transmitting (preventing HOME after STOP!).
-        # - If it HAS already written, transmit STOP immediately so ESP32 aborts mid-move.
-        if self._lock.acquire(blocking=False):
-            self._lock.release()
-            return self._send_rpc("STOP")
-
-        with self._write_lock:
-            if not self._transport.is_open:
-                raise SerialRpcError("Cannot send RPC: serial transport is closed.")
-            if not self._inflight_written:
-                self._cancel_before_write = True
-            stop_seq = self._next_seq_id()
-            line = json.dumps({"seq": stop_seq, "cmd": "STOP"}, separators=(",", ":"))
-            self._transport.write_line(line)
-        with self._lock:
+        # One STOP at a time. Never wait for the ordinary reader before writing.
+        # Firmware replies to an interrupted command first, then to STOP. Revoke
+        # all queued writers so none can consume the STOP reply ahead of us.
+        with self._stop_lock:
+            self._cancelled.set()
             with self._write_lock:
-                self._cancel_before_write = False
-            if not self._transport.is_open:
-                raise SerialRpcError("Cannot read STOP reply: serial transport is closed.")
-            return self._read_and_parse_reply("STOP", stop_seq)
+                if not self._transport.is_open:
+                    raise SerialRpcError("Cannot send RPC: serial transport is closed.")
+                stop_seq = self._next_seq_id()
+                line = json.dumps({"seq": stop_seq, "cmd": "STOP"}, separators=(",", ":"))
+                self._transport.write_line(line)
+            with self._lock:
+                reply = self._read_and_parse_reply("STOP", stop_seq)
+                if (reply.status, reply.state) != ("EMERGENCY_STOP", "FAULT"):
+                    raise SerialRpcError("Unexpected STOP acknowledgement.", seq_id=stop_seq)
+                self._cancelled = threading.Event()
+                return reply
 
 
 def list_serial_ports() -> List[SerialPortInfo]:

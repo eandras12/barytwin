@@ -22,11 +22,34 @@ def check(ok, description):
         raise ValueError(description)
 
 
-def inspect_mesh(path, bounds, volume):
+def inspect_mesh(path, solid):
     mesh = trimesh.load(path, force="mesh")
     check(mesh.is_volume, f"{path.name}: invalid closed mesh")
-    check(np.allclose(mesh.extents, bounds, atol=0.11), f"{path.name}: dimensions")
-    check(abs(mesh.volume / volume - 1) < 0.003, f"{path.name}: volume")
+    check(np.allclose(mesh.extents, tuple(solid.bounding_box().size), atol=0.11), f"{path.name}: dimensions")
+    check(abs(mesh.volume / solid.volume - 1) < 0.003, f"{path.name}: volume")
+
+    # Moving a hole preserves the volume. Trace every full STEP circle as a
+    # closed chain of sharp mesh edges, independent of the triangulation order.
+    rims = mesh.face_adjacency_edges[mesh.face_adjacency_angles > np.pi / 4]
+    sharp = {tuple(sorted(pair)) for pair in rims}
+    for circle in solid.edges().filter_by(cad.GeomType.CIRCLE):
+        if not circle.is_closed:
+            continue
+        normal = np.array(tuple(circle.normal()))
+        offsets = np.asarray(mesh.vertices) - tuple(circle.arc_center)
+        vertices = np.flatnonzero(
+            (np.abs(offsets @ normal) < DIM_TOL_MM)
+            & (np.abs(np.linalg.norm(offsets, axis=1) - circle.radius) < DIM_TOL_MM)
+        )
+        error = f"{path.name}: missing STEP rim Ø{circle.radius * 2:g} at {circle.arc_center}"
+        check(len(vertices) >= 3, error)
+        points = offsets[vertices]
+        angles = np.arctan2(points @ np.cross(normal, points[0]), points @ points[0])
+        ordered = vertices[np.argsort(angles)]
+        # 0.2 rad is the exporter's angular tolerance. Reject incomplete arcs.
+        angles.sort()
+        check(np.diff(angles, append=angles[0] + 2 * np.pi).max() < 0.2, error)
+        check(all(tuple(sorted(pair)) in sharp for pair in zip(ordered, np.roll(ordered, -1))), error)
 
 
 def inspect_laser(root, sheet, is_base):
@@ -55,29 +78,174 @@ def inspect_laser(root, sheet, is_base):
         check(np.allclose(actual, [*expected, circle.dxf.radius], atol=0.005), f"{path.name}: SVG holes")
 
 
+# Numerical tolerances for the nominal CAD only. These are not manufacturing tolerances.
+AXIS_TOL_MM = 0.01
+DIM_TOL_MM = 1e-4
+VOLUME_TOL_MM3 = 1e-5
+
+
+def measure_cylinder(part, label, diameter, center, span=None, *, along="Y"):
+    """Match the actual surface axis at both ends, in X/Z for Y or X/Y for Z."""
+    matches = []
+    for face in part.faces().filter_by(cad.GeomType.CYLINDER):
+        axis = face.axis_of_rotation
+        direction = getattr(axis.direction, along)
+        if abs(face.radius * 2 - diameter) > DIM_TOL_MM or abs(direction) < 1 - 1e-9:
+            continue
+        box = face.bounding_box()
+        ends = (getattr(box.min, along), getattr(box.max, along))
+        if span is not None and not np.allclose(ends, span, rtol=0, atol=DIM_TOL_MM):
+            continue
+        centers = []
+        for end in ends:
+            point = axis.position + axis.direction * ((end - getattr(axis.position, along)) / direction)
+            centers.append((point.X, point.Z if along == "Y" else point.Y))
+        if all(np.linalg.norm(np.subtract(point, center)) < AXIS_TOL_MM for point in centers):
+            matches.append((centers[0], ends))
+    check(len(matches) == 1, f"{label}: expected one Ø{diameter} {along} cylinder at {center}, "
+                             f"span={span}, found {len(matches)}")
+    return matches[0]
+
+
+def cylinder(x, y, z, diameter, length, bore=0):
+    body = cad.Cylinder(diameter / 2, length)
+    if bore:
+        body -= cad.Cylinder(bore / 2, length)
+    return cad.Pos(x, y, z) * cad.Rot(90, 0, 0) * body
+
+
+def nominal_drive():
+    """Purchased parts omitted from the printable export. Motor envelopes are assumptions."""
+    return {
+        "stub_neg": cylinder(0, -100.5, 92, 8, 45),
+        "stub_pos": cylinder(0, 106, 92, 8, 54),
+        # Both posts open on their +Y face. The bearings rest on the opposite shoulders.
+        "bearing_neg": cylinder(0, -101, 92, 22, 7, 8),
+        "bearing_pos": cylinder(0, 107, 92, 22, 7, 8),
+        "collar": cylinder(0, -116.5, 92, 16, 8, 8),
+        "pulley_60t": cylinder(0, 124.5, 92, 40, 17, 8),
+        "pulley_20t": cylinder(55, 124, 72, 16, 16, 5),
+        "tilt_shaft": cylinder(55, 132, 72, 5, 22),
+        "tilt_motor": cad.Pos(55, 163, 72) * cad.Box(42.3, 40, 42.3),
+        "rotation_motor": cad.Pos(0, 0, 85) * cad.Box(42.3, 42.3, 40),
+    }
+
+
+def check_interference(parts, drive):
+    # Include every COTS/COTS pair, even when both pass the printed-part checks.
+    for (name, body), (other, target) in combinations(drive.items(), 2):
+        overlap = (body & target).volume
+        check(overlap < VOLUME_TOL_MM3, f"{name} vs {other}: {overlap:.5f} mm³ clash")
+    for name, body in drive.items():
+        for part in parts:
+            overlap = (body & part).volume
+            check(overlap < VOLUME_TOL_MM3, f"{name} vs {part.label}: {overlap:.5f} mm³ clash")
+
+
+def inspect_drive(parts, drive, metrology):
+    """Read STEP features and measure the purchased parts separately before mating them."""
+    by_name = {part.label: part for part in parts}
+    pivot = (0, 92)
+    check(abs(metrology["trunnion_axis_z_mm"] - pivot[1]) < DIM_TOL_MM, "Manifest pivot height")
+
+    def hardware(name, axis, diameter, length, bore=0):
+        part = drive[name]
+        _, span = measure_cylinder(part, name, diameter, axis)
+        check(abs(span[1] - span[0] - length) < DIM_TOL_MM, f"{name}: length")
+        if bore:
+            measure_cylinder(part, name + " bore", bore, axis, span)
+        volume = np.pi * (diameter**2 - bore**2) * length / 4
+        check(abs(part.volume - volume) < VOLUME_TOL_MM3, f"{name}: volume")
+        return span
+
+    def covers(shaft, target, name):
+        check(shaft[0] <= target[0] + DIM_TOL_MM and shaft[1] >= target[1] - DIM_TOL_MM,
+              f"{name}: shaft {shaft} does not cover {target}")
+
+    posts = sorted((p for p in parts if p.label == "01b_trunnion_post"),
+                   key=lambda p: p.bounding_box().center().Y)
+    check(len(posts) == 2, "Two bearing posts required")
+    shafts = {}
+    for post, side, y, ear_span, length in [
+        (posts[0], "neg", -104, (-93, -83), 45),
+        (posts[1], "pos", 104, (83, 93), 54),
+    ]:
+        ear_axis, ear = measure_cylinder(by_name["02_tilt_cradle"], side + " cradle ear", 8.25, pivot, ear_span)
+        axis, seat = measure_cylinder(post, side + " seat", 22.25, pivot, (y - 0.5, y + 7))
+        _, shoulder = measure_cylinder(post, side + " shoulder", 16, axis, (y - 7, seat[0]))
+        bearing = hardware("bearing_" + side, axis, 22, 7, 8)
+        check(abs(bearing[0] - shoulder[1]) < DIM_TOL_MM and bearing[1] <= seat[1] + DIM_TOL_MM,
+              f"{side} bearing not seated against STEP shoulder")
+        shaft = hardware("stub_" + side, ear_axis, 8, length)
+        check(abs(metrology[f"trunnion_stub_{side}_len_mm"] - length) < DIM_TOL_MM,
+              f"{side} shaft length differs from manifest")
+        covers(shaft, ear, side + " ear")
+        covers(shaft, bearing, side + " bearing")
+        shafts[side] = shaft
+
+    collar = hardware("collar", pivot, 16, 8, 8)
+    covers(shafts["neg"], collar, "collar")
+    check(abs(collar[1] + 112.5) < DIM_TOL_MM, "Collar spacing")
+    check(abs(collar[0] - shafts["neg"][0] - 2.5) < DIM_TOL_MM, "Stub projection past collar")
+
+    bracket = by_name["01c_tilt_motor_bracket"]
+    motor_axis, plate = measure_cylinder(bracket, "motor pilot", 22.5, (55, 72), (133, 143))
+    for dx in (-15.5, 15.5):
+        for dz in (-15.5, 15.5):
+            measure_cylinder(bracket, "M3 motor bolt", 3.5, (motor_axis[0] + dx, motor_axis[1] + dz), plate)
+    distance = np.linalg.norm(np.subtract(motor_axis, pivot))
+    check(abs(distance - metrology["gt2_belt_center_distance_mm"]) < AXIS_TOL_MM, "Motor center distance")
+    tilt = drive["tilt_motor"].bounding_box()
+    check(np.allclose((tilt.center().X, tilt.center().Z, tilt.min.Y), (*motor_axis, plate[1]),
+                      atol=AXIS_TOL_MM, rtol=0), "Tilt motor mounting face")
+    rotation = drive["rotation_motor"].bounding_box()
+    spider = by_name["03_loadcell_spider"]
+    rotation_axis, mount = measure_cylinder(spider, "rotation pilot", 22.5, (0, 0), (105, 115), along="Z")
+    rotation_center = (rotation.center().X, rotation.center().Y)
+    check(np.linalg.norm(np.subtract(rotation_center, rotation_axis)) < AXIS_TOL_MM, "Rotation motor off axis")
+    check(abs(rotation.max.Z - mount[0]) < DIM_TOL_MM, "Rotation motor mounting face")
+    for dx in (-15.5, 15.5):
+        for dy in (-15.5, 15.5):
+            measure_cylinder(spider, "M3 rotation bolt", 3.5,
+                             (rotation_axis[0] + dx, rotation_axis[1] + dy), mount, along="Z")
+    tilt_shaft = hardware("tilt_shaft", motor_axis, 5, 22)
+    check(abs(tilt_shaft[1] - plate[1]) < DIM_TOL_MM, "Motor shaft disconnected from mounting face")
+    driven = hardware("pulley_60t", pivot, 40, 17, 8)
+    driver = hardware("pulley_20t", motor_axis, 16, 16, 5)
+    # Both pulleys are modeled with 9 mm of track followed by the boss toward +Y.
+    check(abs(driver[0] - driven[0]) < AXIS_TOL_MM, "GT2 belt planes misaligned")
+    check(abs(driven[0] + 4.5 - metrology["gt2_belt_plane_y_mm"]) < AXIS_TOL_MM, "Manifest belt plane mismatch")
+    covers(shafts["pos"], (driven[0] + 9, driven[1]), "60T boss")
+    check(abs(shafts["pos"][1] - driven[1]) < DIM_TOL_MM, "Stub must be flush with the 60T boss")
+    covers(tilt_shaft, (driver[0] + 9, driver[1]), "20T boss")
+    check_interference(parts, drive)
+
+
 def inspect_set(root: Path, *, include_previews: bool):
     exports = root / "cad" / "exports"
     manifest = json.loads((exports / "cad_manifest.json").read_text())
     parts = {key: item for key, item in manifest.items() if "step" in item}
     check(len(parts) == 12, "Unexpected part count")
+    singles = {}
     for name, item in parts.items():
         solid = cad.import_step(root / item["step"])
         check(solid.is_valid and len(solid.solids()) == 1, f"{name}: STEP")
+        singles[name] = solid
         bounds = tuple(solid.bounding_box().size)
         check(np.allclose(bounds, item["bbox_mm"], atol=0.006), f"{name}: STEP dimensions")
         check(abs(solid.volume / 1000 - item["volume_cm3"]) <= 0.0051, f"{name}: STEP volume")
         for fmt in ("stl", "3mf"):
-            inspect_mesh(root / item[fmt], bounds, solid.volume)
+            inspect_mesh(root / item[fmt], solid)
 
     sheets = manifest["laser_cut_sheets"]
     check(len(sheets) == 2, "Unexpected laser sheet count")
     for name, sheet in sheets.items():
         inspect_laser(root, sheet, name.startswith("01a"))
-    print("12 parts: STEP solids, STL and 3MF volumes, 2 R12 contours and SVG holes verified")
+    print("12 parts: STEP solids, STL and 3MF volumes and circular rims, 2 R12 contours and SVG holes verified")
 
     assembly = cad.import_step(exports / "twinforge_assembly.step")
     check(assembly.is_valid and len(assembly.solids()) == 13, "Invalid assembly")
-    inspect_mesh(exports / "twinforge_assembly.stl", tuple(assembly.bounding_box().size), assembly.volume)
+    inspect_mesh(exports / "twinforge_assembly.stl", assembly)
     labels = Counter(part.label for part in assembly.children)
     check(labels == Counter([*parts, "01b_trunnion_post"]), "Assembly component list")
     if include_previews:
@@ -89,78 +257,19 @@ def inspect_set(root: Path, *, include_previews: bool):
         check((left & right).volume < 1e-5, f"Static clash: {left.label}, {right.label}")
 
     by_name = {part.label: part for part in assembly.children}
-    # Negative control: the historical continuous 250 mm through-shaft runs through the rotation NEMA17.
-    # Verify the split stub shafts (-Y: 35 mm, +Y: 50 mm), 608ZZ bearings, and 60T/20T GT2 pulleys instead.
-    pivot_z = manifest["metrology"]["trunnion_axis_z_mm"]
-    motor_face = by_name["03_loadcell_spider"].bounding_box().min.Z
-    motor = cad.Pos(0, 0, motor_face - 20) * cad.Box(42.3, 42.3, 40)
-    through = cad.Pos(0, 0, pivot_z) * cad.Rot(90, 0, 0) * cad.Cylinder(4, 250)
-    overlap = (through & motor).volume
+    drive = nominal_drive()
+    inspect_drive(assembly.children, drive, manifest["metrology"])
+    # Shifted holes can preserve both STEP volume and overall dimensions.
+    for part in assembly.children:
+        if part.label in ("01b_trunnion_post", "01c_tilt_motor_bracket", "02_tilt_cradle", "03_loadcell_spider"):
+            exported = singles[part.label].moved(part.location)
+            difference = (part - exported).volume + (exported - part).volume
+            check(difference < VOLUME_TOL_MM3, f"{part.label}: individual STEP differs from assembly")
+    through = cylinder(0, 0, 92, 8, 250)
+    overlap = (through & drive["rotation_motor"]).volume
     check(overlap > 2000, "Review through-shaft negative control")
-    print(f"Negative control OK — continuous 250 mm shaft overlaps motor by {overlap:.1f} mm³ (replaced by split stubs)")
-
-    # Split Ø8 mm stub shafts, coaxial 608ZZ bearings (0.00 mm Z-offset!), Ø16x8 mm collar, and coplanar 60T/20T GT2 drive
-    # -Y stub: 45 mm (Y in [-123.0, -78.0]); +Y stub: 54 mm (Y in [+78.0, +132.0])
-    stub_neg = cad.Pos(0, -100.5, pivot_z) * cad.Rot(90, 0, 0) * cad.Cylinder(4, 45)
-    stub_pos = cad.Pos(0, 105.0, pivot_z) * cad.Rot(90, 0, 0) * cad.Cylinder(4, 54)
-    # 608ZZ bearings (Ø22 x 7 mm outer, Ø8 mm bore) seated against exact 7.50 mm stepped shoulders at EXACT pivot_z
-    bearing_pos = cad.Pos(0, 107.25, pivot_z) * cad.Rot(90, 0, 0) * (cad.Cylinder(11.0, 7.0) - cad.Cylinder(4.0, 7.0))
-    bearing_neg = cad.Pos(0, -100.75, pivot_z) * cad.Rot(90, 0, 0) * (cad.Cylinder(11.0, 7.0) - cad.Cylinder(4.0, 7.0))
-    # Verify exact 7.50 mm bearing seat depth in 01b_trunnion_post (pocket Y_local in [-0.50, +7.00])
-    post_pos_part = [p for p in assembly.children if p.label == "01b_trunnion_post" and p.bounding_box().center().Y > 0][0]
-    probe_inside_seat = cad.Pos(0, 103.75, pivot_z) * cad.Rot(90, 0, 0) * cad.Cylinder(10.5, 0.2)
-    probe_into_shoulder = cad.Pos(0, 103.30, pivot_z) * cad.Rot(90, 0, 0) * cad.Cylinder(10.5, 0.2)
-    check((probe_inside_seat & post_pos_part).volume < 1e-5, "608ZZ seat shallower than 7.50 mm")
-    check((probe_into_shoulder & post_pos_part).volume > 10.0, "608ZZ seat deeper than 7.50 mm (missing shoulder)")
-    # -Y Ø16 x 8 mm shaft collar (Ø8 mm bore, Y in [-120.5, -112.5], 1.5 mm clear of -Y post at -111.0)
-    collar_neg = cad.Pos(0, -116.5, pivot_z) * cad.Rot(90, 0, 0) * (cad.Cylinder(8.0, 8.0) - cad.Cylinder(4.0, 8.0))
-    # +Y 60T GT2 pulley (Ø40 x 17 mm, Ø8 mm bore, Y in [116.0, 133.0]: 9 mm belt track [116, 125] + 8 mm outward boss)
-    # and 20T GT2 pulley (Ø16 x 16 mm, Ø5 mm bore, Y in [116.0, 132.0]: 9 mm belt track [116, 125] + 7 mm motor-side boss)
-    pulley_60t = cad.Pos(0, 124.5, pivot_z) * cad.Rot(90, 0, 0) * (cad.Cylinder(20.0, 17.0) - cad.Cylinder(4.0, 17.0))
-    pulley_20t = cad.Pos(55.0, 124.0, 72.0) * cad.Rot(90, 0, 0) * (cad.Cylinder(8.0, 16.0) - cad.Cylinder(2.5, 16.0))
-
-    # Derive actual belt groove centerlines directly from the pulley solids (zero hardcoded duplicate constants!)
-    belt_plane_60t_y = pulley_60t.bounding_box().min.Y + 4.5
-    belt_plane_20t_y = pulley_20t.bounding_box().min.Y + 4.5
-    check(abs(belt_plane_60t_y - belt_plane_20t_y) < 0.01, f"60T ({belt_plane_60t_y:.2f}) and 20T ({belt_plane_20t_y:.2f}) belt planes misaligned")
-    check(abs(belt_plane_60t_y - manifest["metrology"]["gt2_belt_plane_y_mm"]) < 0.01, "Manifest belt plane mismatch")
-
-    for label, env in [
-        ("stub_neg_45mm", stub_neg),
-        ("stub_pos_54mm", stub_pos),
-        ("bearing_608_pos", bearing_pos),
-        ("bearing_608_neg", bearing_neg),
-        ("collar_neg_16x8", collar_neg),
-        ("pulley_60t", pulley_60t),
-        ("pulley_20t", pulley_20t),
-    ]:
-        check((env & motor).volume < 1e-5, f"COTS clash with rotation motor: {label}")
-        for part in assembly.children:
-            check((env & part).volume < 1e-5, f"COTS clash ({label} vs {part.label})")
-    check((pulley_60t & pulley_20t).volume < 1e-5, "60T and 20T pulleys clash")
-
-    # True 3D coaxiality + bore-clearance + volumetric engagement checks (catches 0.1 mm X/Z, 16 mm Y, pulley & collar shifts!)
-    def verify_coaxial_engagement(shaft, target, label: str, min_y_mm: float, axis_x: float = 0.0, axis_z: float = pivot_z) -> None:
-        sc, tc = shaft.bounding_box().center(), target.bounding_box().center()
-        check(np.hypot(sc.X - axis_x, sc.Z - axis_z) < 0.01, f"{label}: shaft off-axis in X/Z ({sc.X:.3f}, {sc.Z:.3f})")
-        check(np.hypot(tc.X - axis_x, tc.Z - axis_z) < 0.01, f"{label}: target off-axis in X/Z ({tc.X:.3f}, {tc.Z:.3f})")
-        check((shaft & target).volume < 1e-5, f"{label}: shaft interferes with target bore wall")
-        ba, bb = shaft.bounding_box(), target.bounding_box()
-        y_overlap = max(0.0, min(ba.max.Y, bb.max.Y) - max(ba.min.Y, bb.min.Y))
-        check(y_overlap >= min_y_mm - 1e-4, f"{label}: insufficient axial engagement ({y_overlap:.2f} < {min_y_mm:.2f} mm)")
-
-    cradle_ear_pos = cad.Pos(0, 88.0, pivot_z) * cad.Box(32.0, 10.0, 24.0) - (cad.Pos(0, 88.0, pivot_z) * cad.Rot(90, 0, 0) * cad.Cylinder(4.125, 12.0))
-    cradle_ear_neg = cad.Pos(0, -88.0, pivot_z) * cad.Box(32.0, 10.0, 24.0) - (cad.Pos(0, -88.0, pivot_z) * cad.Rot(90, 0, 0) * cad.Cylinder(4.125, 12.0))
-    verify_coaxial_engagement(stub_neg, cradle_ear_neg, "-Y stub vs cradle ear", 10.0)
-    verify_coaxial_engagement(stub_neg, bearing_neg, "-Y stub vs 608ZZ bearing", 7.0)
-    verify_coaxial_engagement(stub_neg, collar_neg, "-Y stub vs shaft collar", 8.0)
-    verify_coaxial_engagement(stub_pos, cradle_ear_pos, "+Y stub vs cradle ear", 10.0)
-    verify_coaxial_engagement(stub_pos, bearing_pos, "+Y stub vs 608ZZ bearing", 7.0)
-    verify_coaxial_engagement(stub_pos, pulley_60t, "+Y stub vs 60T pulley", 15.0)
-    # Also verify 20T pulley is coaxial with 01c tilt motor shaft axis (X = 55.0, Z = 72.0)
-    p20c = pulley_20t.bounding_box().center()
-    check(np.hypot(p20c.X - 55.0, p20c.Z - 72.0) < 0.01, f"20T pulley off motor axis ({p20c.X:.3f}, {p20c.Z:.3f})")
-    print("Split Ø8 mm stubs (45/54 mm), exact 7.50 mm coaxial 608ZZ seats, Ø16x8 collar, coplanar 60T/20T (Y=120.5 mm): 0.0 mm³ clash + 3D coaxial engagement PASS.")
+    print(f"Negative control: continuous 250 mm shaft overlaps motor by {overlap:.1f} mm³")
+    print("STEP bores, seats and drive fit checked. No static interference in modeled hardware.")
     cap_floor = by_name["06c_z_top_cap"].bounding_box().min.Z
     carriage = by_name["06b_mag_carriage"]
     home_bottom = 88.0
